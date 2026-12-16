@@ -49,3 +49,6 @@ app.*.map.json
 
 # Supabase keys for local runs (never commit; copy env.example.json)
 env.json
+
+# Database test tool packages
+supabase/tests/node_modules/

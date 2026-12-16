@@ -1,0 +1,42 @@
+-- =====================================================================
+-- D-Garments System – Migration 4: starting catalog data (Sprint 0)
+-- Job roles named in the requirements and the first garment with its
+-- 14 operations in order (SECOND_BRAIN.md, decisions).
+-- NO prices yet: Ken adds Polo Straight rates during development (Sprint 2).
+-- Pay units: Trim is per dozen because Trimmers are paid per dozen (FR-16);
+-- every other operation starts as per piece. [TBC by Ken in Sprint 2:
+-- confirm each unit, and which operation Folders record.]
+-- Job role -> operation assignments are made by Admin (FR-8), not seeded.
+-- Safe to run more than once.
+-- =====================================================================
+
+insert into public.job_roles (name, default_pay_unit) values
+  ('Sewer',   'piece'),
+  ('Trimmer', 'dozen'),
+  ('Folder',  'dozen')
+on conflict (name) do nothing;
+
+insert into public.garments (name) values ('Uniform – Polo Straight')
+on conflict (name) do nothing;
+
+insert into public.operations (garment_id, name, sequence, pay_unit)
+select g.id, op.name, op.sequence, op.pay_unit::public.pay_unit
+from public.garments g
+cross join (values
+  ('Collar prep to body', 1,  'piece'),
+  ('Join Shoulder',       2,  'piece'),
+  ('Attach Sleeve',       3,  'piece'),
+  ('Side Close',          4,  'piece'),
+  ('Prep Sleeve',         5,  'piece'),
+  ('Overlock Placket',    6,  'piece'),
+  ('Pocket',              7,  'piece'),
+  ('Hemming',             8,  'piece'),
+  ('Button Hole',         9,  'piece'),
+  ('Marking',             10, 'piece'),
+  ('Button Sew',          11, 'piece'),
+  ('Trim',                12, 'dozen'),
+  ('Packing',             13, 'piece'),
+  ('QC',                  14, 'piece')
+) as op (name, sequence, pay_unit)
+where g.name = 'Uniform – Polo Straight'
+on conflict (garment_id, name) do nothing;
