@@ -1,0 +1,6 @@
+# Supabase CLI settings for this project (used by `npx supabase functions deploy`).
+project_id = "d-garments"
+
+[functions.admin-accounts]
+# The function checks the caller's sign-in itself (Super Admin only).
+verify_jwt = true

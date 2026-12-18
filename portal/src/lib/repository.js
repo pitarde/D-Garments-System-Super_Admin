@@ -1,0 +1,204 @@
+import {
+  PortalError,
+  PortalException,
+  Role,
+  Payment,
+  accountFromRow,
+  requestFromRow,
+  passwordResultFrom,
+} from './models.js';
+
+/**
+ * Turns Supabase / network errors into errors the screens can explain.
+ */
+export function mapPortalError(e) {
+  if (e instanceof PortalException) return e;
+  const text = String(e?.message ?? e);
+  const name = e?.name ?? '';
+  if (
+    name === 'AuthRetryableFetchError' ||
+    name === 'FunctionsFetchError' ||
+    /Failed to fetch|NetworkError|Load failed/i.test(text)
+  ) {
+    return new PortalException(PortalError.noInternet);
+  }
+  if (e?.code === 'invalid_credentials' || /Invalid login/i.test(text)) {
+    return new PortalException(PortalError.wrongLogin);
+  }
+  if (text.includes('HAS_HISTORY')) return new PortalException(PortalError.hasHistory);
+  if (text.includes('ALREADY_REGISTERED')) return new PortalException(PortalError.alreadyRegistered);
+  if (text.includes('23505') || e?.code === '23505') return new PortalException(PortalError.duplicate);
+  return new PortalException(PortalError.generic, text);
+}
+
+/** Throws the mapped error when a Supabase call returned { error }. */
+function check({ data, error }) {
+  if (error) throw mapPortalError(error);
+  return data;
+}
+
+const functionErrors = {
+  HAS_HISTORY: PortalError.hasHistory,
+  ALREADY_REGISTERED: PortalError.alreadyRegistered,
+  DUPLICATE: PortalError.duplicate,
+  NAME_TAKEN: PortalError.nameTaken,
+};
+
+/**
+ * Everything the portal reads and changes. This version talks to Supabase;
+ * tests use a fake with the same methods.
+ * @param {import('@supabase/supabase-js').SupabaseClient} db
+ */
+export function createSupabaseRepository(db) {
+  const run = async (body) => {
+    try {
+      return await body();
+    } catch (e) {
+      throw mapPortalError(e);
+    }
+  };
+
+  /** The server function that holds the secret key (Super Admin only). */
+  async function admin(body) {
+    const { data, error } = await db.functions.invoke('admin-accounts', { body });
+    if (!error) return data;
+    if (error.name === 'FunctionsFetchError') throw new PortalException(PortalError.noInternet);
+    const details = await Promise.resolve(error.context?.json?.()).catch(() => null);
+    const code = details?.code;
+    if (!code) throw new PortalException(PortalError.serverFunction);
+    throw new PortalException(functionErrors[code] ?? PortalError.generic, details?.message);
+  }
+
+  const inputRow = (i) => ({
+    full_name: i.fullName,
+    email: i.email,
+    role: i.role,
+    worker_type: i.role === Role.employee ? i.workerType : null,
+    job_role_id: i.role === Role.employee ? i.jobRoleId : null,
+    mobile_no: i.mobileNo || null,
+    address: i.address || null,
+    payment_pref: i.paymentMethod,
+    gcash_no: i.paymentMethod === Payment.gcash ? i.gcashNo : null,
+  });
+
+  return {
+    // ---------------------------------------------------------------- sign-in
+    async hasSession() {
+      const { data } = await db.auth.getSession();
+      return data.session != null;
+    },
+
+    onPasswordRecovery(callback) {
+      const { data } = db.auth.onAuthStateChange((event) => {
+        if (event === 'PASSWORD_RECOVERY') callback();
+      });
+      return () => data.subscription.unsubscribe();
+    },
+
+    signIn: (email, password) =>
+      run(async () => {
+        check(await db.auth.signInWithPassword({ email, password }));
+        const rows = check(await db.rpc('my_account_state'));
+        const row = rows?.[0];
+        if (row?.state !== 'active' || row?.role !== Role.superAdmin) {
+          await db.auth.signOut();
+          throw new PortalException(PortalError.notSuperAdmin);
+        }
+      }),
+
+    signOut: () => run(async () => check(await db.auth.signOut())),
+
+    // `reset=1` lets the portal recognise the link when it opens (S1-07).
+    sendPasswordReset: (email) =>
+      run(async () =>
+        check(
+          await db.auth.resetPasswordForEmail(email, {
+            redirectTo: `${window.location.origin}/?reset=1`,
+          }),
+        ),
+      ),
+
+    setNewPassword: (password) => run(async () => check(await db.auth.updateUser({ password }))),
+
+    me: () =>
+      run(async () => {
+        const { data: u } = await db.auth.getUser();
+        const row = check(
+          await db.from('profiles').select('*, job_roles(name)').eq('id', u.user.id).single(),
+        );
+        return accountFromRow(row);
+      }),
+
+    // -------------------------------------------------------- sign-up requests
+    requests: () =>
+      run(async () => {
+        const rows = check(
+          await db
+            .from('registration_requests')
+            .select(
+              'id, full_name, email, mobile_no, address, worker_type, status, decline_reason, created_at, job_roles(name)',
+            )
+            .in('status', ['pending', 'declined'])
+            .order('created_at', { ascending: false }),
+        );
+        return rows.map(requestFromRow);
+      }),
+
+    /** fullName = the name approved in the Review window (names are unique). */
+    approve: async (requestId, fullName) =>
+      passwordResultFrom(
+        await admin({ action: 'approve_request', request_id: requestId, full_name: fullName }),
+      ),
+
+    decline: (requestId, reason) =>
+      run(async () =>
+        check(
+          await db
+            .from('registration_requests')
+            .update({ status: 'declined', decline_reason: reason })
+            .eq('id', requestId),
+        ),
+      ),
+
+    deleteRequest: (requestId) =>
+      run(async () => check(await db.from('registration_requests').delete().eq('id', requestId))),
+
+    // ---------------------------------------------------------------- accounts
+    accounts: () =>
+      run(async () => {
+        const rows = check(
+          await db.from('profiles').select('*, job_roles(name)').order('full_name'),
+        );
+        return rows.map(accountFromRow);
+      }),
+
+    jobRoles: () =>
+      run(async () =>
+        check(
+          await db.from('job_roles').select('id, name').eq('is_active', true).order('name'),
+        ),
+      ),
+
+    createAccount: async (input) =>
+      passwordResultFrom(await admin({ action: 'create_account', ...inputRow(input) })),
+
+    /** "Generate password": a new temporary password for an Employee/Admin. */
+    resetPassword: async (profileId) =>
+      passwordResultFrom(await admin({ action: 'reset_password', profile_id: profileId })),
+
+    updateAccount: (id, input) =>
+      run(async () => {
+        const row = inputRow(input);
+        delete row.email; // the Gmail is the sign-in; never changed here
+        row.username = input.fullName;
+        check(await db.from('profiles').update(row).eq('id', id));
+      }),
+
+    setActive: (id, active) =>
+      run(async () => check(await db.from('profiles').update({ is_active: active }).eq('id', id))),
+
+    deleteAccount: async (id) => {
+      await admin({ action: 'delete_account', profile_id: id });
+    },
+  };
+}

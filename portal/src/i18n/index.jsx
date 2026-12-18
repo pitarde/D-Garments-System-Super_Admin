@@ -1,0 +1,70 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import en from './en.json';
+import fil from './fil.json';
+import { PortalError } from '../lib/models.js';
+
+const dictionaries = { en, fil };
+
+/**
+ * Fills {placeholders}. Handles the one plural text (daysAgo):
+ * "{count, plural, =1{1 day ago} other{{count} days ago}}".
+ */
+export function format(template, params = {}) {
+  if (template == null) return '';
+  const plural = template.match(/^\{(\w+), plural, =1\{(.*)\} other\{(.*)\}\}$/);
+  if (plural) {
+    const [, key, one, other] = plural;
+    return format(Number(params[key]) === 1 ? one : other, params);
+  }
+  return template.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m));
+}
+
+const LanguageContext = createContext(null);
+
+/** English / Filipino for the whole portal (default English). */
+export function LanguageProvider({ children, initial = 'en' }) {
+  const [lang, setLang] = useState(initial);
+  useEffect(() => {
+    document.documentElement.lang = lang === 'fil' ? 'fil' : 'en';
+  }, [lang]);
+  const t = useCallback(
+    (key, params) => format(dictionaries[lang][key] ?? dictionaries.en[key] ?? key, params),
+    [lang],
+  );
+  const value = useMemo(() => ({ lang, setLang, t }), [lang, t]);
+  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
+}
+
+export function useLanguage() {
+  return useContext(LanguageContext);
+}
+
+export function useT() {
+  return useContext(LanguageContext).t;
+}
+
+/** The plain-language text for a portal error. */
+export function errorText(t, error) {
+  switch (error) {
+    case PortalError.noInternet:
+      return t('errorNoInternet');
+    case PortalError.wrongLogin:
+      return t('errorWrongLogin');
+    case PortalError.notSuperAdmin:
+      return t('errorNotSuperAdmin');
+    case PortalError.alreadyRegistered:
+      return t('errorAlreadyRegistered');
+    case PortalError.duplicate:
+      return t('errorDuplicate');
+    case PortalError.hasHistory:
+      return t('cannotDeleteBody');
+    case PortalError.serverFunction:
+      return t('errorServerFunction');
+    case PortalError.resetLinkInvalid:
+      return t('errorResetLinkInvalid');
+    case PortalError.nameTaken:
+      return t('errorNameTaken');
+    default:
+      return t('errorGeneric');
+  }
+}

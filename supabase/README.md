@@ -1,6 +1,6 @@
 # Database (Supabase)
 
-The database for **both** the Android app and this portal. Only these SQL files run on Supabase; the Flutter code never goes there.
+The database for **both** the Android app and this portal. Only these SQL files run on Supabase; the portal and app code never go there.
 
 | File | What it does |
 |---|---|
@@ -8,6 +8,11 @@ The database for **both** the Android app and this portal. Only these SQL files 
 | `migrations/20261216000002_security_rules.sql` | Row Level Security: who can see and change what (`05-Security-and-Data.md`). |
 | `migrations/20261216000003_business_rules.sql` | Server-side rules: pricing at approval, employee limits, payroll lock, audit log. |
 | `migrations/20261216000004_seed_catalog.sql` | Job roles and Uniform – Polo Straight with its 14 operations (no prices yet). |
+| `migrations/20261217000001_accounts_and_signup.sql` | Sprint 1: sign-up requests, profile email/mobile/address/last use, usernames with spaces, one Super Admin, functions for the signed-out app (job roles, send request, request status) and for signed-in users (last use, edit own profile, account state); deactivated accounts lose all access. |
+| `migrations/20261217000002_table_grants.sql` | Fix: gives signed-in users and the server function access to the tables (this project does not grant it automatically, which caused 403 errors). Row Level Security still limits each person to their own rows; signed-out users get nothing. |
+| `migrations/20261217000003_service_role_functions.sql` | Fix (Ken's test S1-11): lets the server function (service_role) run our database functions, incl. the lookup that reuses a sign-in account made by an early "Sign in with Google". Applied 2026-12-17 through the Supabase connector. New functions get the right automatically. |
+| `migrations/20261217000004_temporary_passwords.sql` | Temporary passwords (Ken, 2026-12-17): `profiles.must_change_password` mark (set by the server function when it generates a password) and `password_changed()` so a person clears only their own mark after setting their own password. Applied 2026-12-17 through the Supabase connector. |
+| `functions/admin-accounts/index.ts` | Server function (Super Admin only): approve a request, create an account, delete an account without history; sends the "account ready" email via Gmail. Deploy: see `Sprint-1-Setup-Guide.md` in the docs folder. |
 | `checks/sprint0_check.sql` | Read-only check; every row should say PASS. |
 
 ## Apply (Supabase SQL Editor – no install needed)
@@ -31,3 +36,6 @@ It must end with **ALL PASSED**. Add a test there for every new rule.
 - Never edit a migration that has already been applied. Every change is a **new** file with a later number (for example `20261220000001_...sql`).
 - Before launch the data is wiped and the migrations are run again on a clean database.
 - Never put the database password or the `service_role` / secret key in the app, the portal or this repo.
+
+
+**Rule (2026-12-17):** this project grants nothing automatically. When a migration revokes a function from `public`, grant it back to every role that needs it (the server function = `service_role`). The rules test runs the lookup as `service_role` and fails without migration 7.
