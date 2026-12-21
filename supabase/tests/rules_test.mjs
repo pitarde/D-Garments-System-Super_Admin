@@ -45,7 +45,7 @@ await db.exec(`
   insert into public.profiles (id, username, full_name, role, worker_type, job_role_id, email)
     select '${ID.juan}', 'Juan Dela Cruz', 'Juan Dela Cruz', 'employee', 'inside', id, 'juan@gmail.com' from public.job_roles where name = 'Sewer';
   insert into public.profiles (id, username, full_name, role, worker_type, job_role_id, email)
-    select '${ID.maria}', 'Maria Reyes', 'Maria Reyes', 'employee', 'outside', id, 'maria@gmail.com' from public.job_roles where name = 'Trimmer';
+    select '${ID.maria}', 'Maria Reyes', 'Maria Reyes', 'employee', 'outside', id, 'maria@gmail.com' from public.job_roles where name = 'Trimmer/Folder';
 `);
 const op = async (name) => (await db.query(`select id from public.operations where name = $1`, [name])).rows[0].id;
 const attach = await op('Attach Sleeve'), trim = await op('Trim');
@@ -74,68 +74,155 @@ ok('Super Admin can set prices', !r.error, r.error);
 r = await as('ken', `update public.operation_rates set rate = 9`);
 ok('Rate history cannot be edited', !!r.error || r.rows?.length === 0);
 
-r = await as('dina', `insert into public.job_role_operations select jr.id, $1 from public.job_roles jr where jr.name = 'Sewer'`, [attach]);
+// Starting assignments (migration 20261219000001): Sewer has no Trim; Trimmer/Folder has Trim.
+r = await db.query(`select jr.name, count(*)::int n from public.job_role_operations jro join public.job_roles jr on jr.id = jro.job_role_id group by jr.name order by jr.name`);
+ok('Starting operations: All Around 14, Sewer 10, Trimmer/Folder 4', JSON.stringify(r.rows) === JSON.stringify([{ name: 'All Around', n: 14 }, { name: 'Sewer', n: 10 }, { name: 'Trimmer/Folder', n: 4 }]), JSON.stringify(r.rows));
+r = await as('dina', `delete from public.job_role_operations jro using public.job_roles jr where jr.id = jro.job_role_id and jr.name = 'Trimmer/Folder' and jro.operation_id = $1 returning 1`, [trim]);
+ok('Admin removes an operation from a job role', !r.error && r.rows?.length === 1, r.error);
+r = await as('dina', `insert into public.job_role_operations select jr.id, $1 from public.job_roles jr where jr.name = 'Trimmer/Folder'`, [trim]);
 ok('Admin assigns operations to a job role', !r.error, r.error);
-await as('dina', `insert into public.job_role_operations select jr.id, $1 from public.job_roles jr where jr.name = 'Trimmer'`, [trim]);
 
-// Employee entry: forced Pending and unpriced even if the device lies.
-r = await as('juan', `insert into public.output_entries (id, employee_id, operation_id, work_date, logged_qty, status, rate_applied, amount)
-                      values ($1, $2, $3, '2026-12-14', 40, 'approved', 999, 99999) returning status, rate_applied, amount`, [uuid(1), ID.juan, attach]);
-ok('Employee entry is forced to Pending and unpriced', r.rows?.[0]?.status === 'pending' && r.rows[0].amount === null, r.error ?? JSON.stringify(r.rows?.[0]));
-r = await as('juan', `insert into public.output_entries (id, employee_id, operation_id, work_date, logged_qty) values ($1, $2, $3, '2026-12-14', 3)`, [uuid(2), ID.juan, trim]);
-ok("Employee cannot record another job role's operation", !!r.error, r.error?.slice(0, 60));
-r = await as('juan', `insert into public.output_entries (id, employee_id, operation_id, work_date, logged_qty) values ($1, $2, $3, '2026-12-14', 3)`, [uuid(3), ID.maria, attach]);
-ok('Employee cannot record output for someone else', !!r.error);
-r = await as('ken', `insert into public.output_entries (id, employee_id, operation_id, work_date, logged_qty) values ($1, $2, $3, '2026-12-14', 3)`, [uuid(4), ID.juan, attach]);
-ok('Super Admin cannot enter output (BR-9)', !!r.error);
+// =========================== Module 2: output, requests, review (migration 10) ===========================
+ID.rosa = '00000000-0000-0000-0000-00000000000e';
+await db.exec(`insert into auth.users values ('${ID.rosa}','rosa@example.com');
+  insert into public.profiles (id, username, full_name, role, email) values ('${ID.rosa}', 'Rosa Cruz', 'Rosa Cruz', 'admin', 'rosa@example.com');`);
+const val = (res, key) => res.rows?.[0]?.[key];
 
-r = await as('maria', `select count(*)::int n from public.output_entries`);
-ok("Employee cannot see other employees' entries", r.rows?.[0].n === 0);
-r = await as('juan', `update public.output_entries set logged_qty = 42 where id = $1 returning logged_qty`, [uuid(1)]);
-ok('Employee can edit own Pending entry', r.rows?.[0]?.logged_qty === 42, r.error);
-r = await as('juan', `update public.output_entries set status = 'approved' where id = $1 returning status`, [uuid(1)]);
-ok('Employee cannot approve own entry', r.rows?.[0]?.status === 'pending', r.error);
+r = await db.query(`select count(*)::int n from public.operation_rates r join public.operations o on o.id = r.operation_id
+                    join public.garments g on g.id = o.garment_id where g.name = 'Polo Straight' and r.effective_from = '2026-12-01'`);
+ok("Ken's Polo Straight prices are loaded (14 operations)", r.rows[0].n === 14, `${r.rows[0].n}`);
+r = await as('juan', `select public.time_in() id`);
+const day1 = val(r, 'id');
+ok('Employee times in', !!day1, r.error);
+r = await as('juan', `select public.time_in() id`);
+ok('Time in twice gives the same day (no double session)', val(r, 'id') === day1, r.error);
+r = await as('ken', `select public.time_in()`);
+ok('Super Admin cannot time in', !!r.error, r.error?.slice(0, 40));
+r = await as('juan', `select public.save_line($1, $2, $3, 10)`, [uuid(1), day1, attach]);
+ok('Employee adds an output line', !r.error, r.error);
+r = await as('juan', `select public.save_line($1, $2, $3, 12)`, [uuid(1), day1, attach]);
+ok('Saving the same line again updates it (safe retry)', !r.error && (await db.query(`select pieces from public.output_lines where id = $1`, [uuid(1)])).rows[0].pieces === 12, r.error);
+r = await as('juan', `select public.save_line($1, $2, $3, 5)`, [uuid(2), day1, trim]);
+ok("Employee cannot record another job role's operation", r.error?.includes('OPERATION_NOT_ALLOWED'), r.error?.slice(0, 60));
+r = await as('juan', `select public.save_line($1, $2, $3, 0)`, [uuid(2), day1, attach]);
+ok('Pieces must be a whole number above 0', r.error?.includes('PIECES_INVALID'), r.error?.slice(0, 60));
+r = await as('juan', `insert into public.output_lines (id, work_day_id, operation_id, pieces) values ($1, $2, $3, 99)`, [uuid(3), day1, attach]);
+ok('Apps cannot write output tables directly', !!r.error, r.error?.slice(0, 50));
+r = await as('juan', `update public.work_days set status = 'paid' returning id`);
+ok('Employee cannot mark own day paid', !!r.error || r.rows?.length === 0);
 
-// Admin approval: server sets the rate valid on the work date.
-await as('ken', `insert into public.operation_rates (operation_id, rate, effective_from, created_by) values ($1, 6.00, '2026-12-20', $2)`, [attach, ID.ken]);
-r = await as('dina', `update public.output_entries set status = 'approved' where id = $1 returning rate_applied, amount, approved_by`, [uuid(1)]);
-ok('Approval uses the rate valid on the work date (5.00, not the later 6.00)',
-   Number(r.rows?.[0]?.rate_applied) === 5 && Number(r.rows?.[0]?.amount) === 210 && r.rows[0].approved_by === ID.dina, r.error ?? JSON.stringify(r.rows?.[0]));
-r = await as('juan', `update public.output_entries set logged_qty = 1 where id = $1 returning id`, [uuid(1)]);
-ok('Employee cannot edit an approved entry', !!r.error || r.rows?.length === 0);
+r = await as('maria', `select public.time_in() id`);
+const mday = val(r, 'id');
+r = await as('maria', `select public.save_line($1, $2, $3, 20)`, [uuid(10), mday, trim]);
+ok('Outside Trimmer/Folder records Trim', !r.error, r.error);
+r = await as('maria', `select count(*)::int n from public.work_days`);
+ok('Employee sees only own days', r.rows?.[0].n === 1, JSON.stringify(r.rows ?? r.error));
+r = await as('maria', `select count(*)::int n from public.output_lines`);
+ok('Employee sees only own lines', r.rows?.[0].n === 1);
 
-// Admin enters for Maria (outside, per dozen) with a corrected verified count.
-r = await as('dina', `insert into public.output_entries (id, employee_id, operation_id, work_date, input_qty, logged_qty, verified_qty)
-                      values ($1, $2, $3, '2026-12-15', 10, 10, 9) returning status, amount, entered_by`, [uuid(5), ID.maria, trim]);
-ok('Admin-entered output is auto-approved and pays the verified dozens', r.rows?.[0]?.status === 'approved' && Number(r.rows[0].amount) === 270 && r.rows[0].entered_by === ID.dina, r.error ?? JSON.stringify(r.rows?.[0]));
-r = await as('dina', `update public.output_entries set status = 'rejected' where id = $1`, [uuid(5)]);
-ok('Reject needs a reason', !!r.error);
+r = await as('juan', `select public.time_out($1)`, [day1]);
+ok('Employee times out', !r.error, r.error);
+r = await as('juan', `select public.time_out($1)`, [day1]);
+ok('Time out again is harmless (retry)', !r.error, r.error);
+r = await as('juan', `select public.save_line($1, $2, $3, 4)`, [uuid(4), day1, attach]);
+ok('A timed-out day is locked', r.error?.includes('DAY_CLOSED'), r.error?.slice(0, 50));
+r = await as('juan', `select public.time_in()`);
+ok('No second session today', r.error?.includes('ALREADY_TIMED_OUT'), r.error?.slice(0, 50));
+r = await as('juan', `select public.admin_allow_time_in_again($1)`, [ID.juan]);
+ok('Employee cannot allow himself to time in again', r.error?.includes('NOT_ADMIN'), r.error?.slice(0, 50));
+r = await as('dina', `select public.admin_allow_time_in_again($1)`, [ID.juan]);
+ok('Admin allows time in again (testing)', !r.error, r.error);
+r = await as('juan', `select public.time_in() id`);
+const day2 = val(r, 'id');
+ok('Employee starts a second session', !!day2 && day2 !== day1, r.error);
+r = await db.query(`select session_no, (select allow_time_in_again from public.profiles where id = $2) a from public.work_days where id = $1`, [day2, ID.juan]);
+ok('It is session 2 and the permission is used up', r.rows[0].session_no === 2 && r.rows[0].a === false);
+r = await as('juan', `select public.time_out($1)`, [day2]);
+ok('A day with no output needs a reason', r.error?.includes('ZERO_REASON_REQUIRED'), r.error?.slice(0, 50));
+r = await as('juan', `select public.time_out($1, 'No cut pieces')`, [day2]);
+ok('Day with no output saved with its reason', !r.error, r.error);
 
-// Payroll lock and paid-once.
-await as('dina', `insert into public.payrolls (id, employee_id, type, period_start, period_end, total_amount, created_by) values ($1, $2, 'weekly', '2026-12-14', '2026-12-20', 210, $3)`, [uuid(90), ID.juan, ID.dina]);
-r = await as('dina', `insert into public.payroll_items values ($1, $2, 210)`, [uuid(90), uuid(1)]);
-ok('Admin adds an approved entry to a payroll', !r.error, r.error);
-await as('dina', `insert into public.payrolls (id, employee_id, type, period_start, period_end, created_by) values ($1, $2, 'early', '2026-12-14', '2026-12-20', $3)`, [uuid(91), ID.juan, ID.dina]);
-r = await as('dina', `insert into public.payroll_items values ($1, $2, 210)`, [uuid(91), uuid(1)]);
-ok('An entry cannot be paid twice', !!r.error);
-r = await as('dina', `update public.output_entries set verified_qty = 30 where id = $1`, [uuid(1)]);
-ok('Entries in a payroll are locked', !!r.error, r.error?.slice(0, 50));
-r = await as('dina', `insert into public.payments (payroll_id, amount, method, recorded_by) values ($1, 210, 'gcash', $2)`, [uuid(90), ID.dina]);
-ok('Admin records a payment', !r.error, r.error);
-r = await as('dina', `update public.payments set amount = 1`);
-ok('Payments cannot be changed', !!r.error || r.rows?.length === 0);
-r = await as('ken', `insert into public.payments (payroll_id, amount, method, recorded_by) values ($1, 5, 'cash', $2)`, [uuid(90), ID.ken]);
-ok('Super Admin cannot pay (BR-9)', !!r.error);
-r = await as('juan', `select count(*)::int n from public.payments`);
-ok('Employee sees own payment', r.rows?.[0].n === 1);
-r = await as('maria', `select count(*)::int n from public.payments`);
-ok("Employee cannot see others' payments", r.rows?.[0].n === 0);
+r = await as('maria', `select public.request_payment()`);
+ok('Nothing to request while still recording', r.error?.includes('NOTHING_TO_REQUEST'), r.error?.slice(0, 50));
+r = await as('juan', `select public.request_payment() id`);
+const payReq = val(r, 'id');
+ok('Employee requests payment', !!payReq, r.error);
+r = await db.query(`select count(*)::int n from public.work_days where request_id = $1 and status = 'awaiting'`, [payReq]);
+ok('The request holds ALL timed-out days', r.rows[0].n === 2);
+r = await as('juan', `select public.request_payment()`);
+ok('Only one open request', r.error?.includes('REQUEST_OPEN'), r.error?.slice(0, 50));
+r = await as('juan', `delete from public.payment_requests returning id`);
+ok('Employee cannot cancel the request', !!r.error || r.rows?.length === 0);
 
-// Payout requests.
-r = await as('juan', `insert into public.payout_requests (employee_id) values ($1) returning status`, [ID.juan]);
-ok('Employee requests an early payout', r.rows?.[0]?.status === 'pending', r.error);
-r = await as('juan', `update public.payout_requests set status = 'approved' returning id`);
-ok('Employee cannot approve own payout request', !!r.error || r.rows?.length === 0);
+r = await as('juan', `select public.admin_snapshot()`);
+ok('Employee cannot read the admin view', r.error?.includes('NOT_ADMIN'), r.error?.slice(0, 50));
+r = await as('dina', `select public.admin_snapshot() s`);
+const snap = val(r, 's');
+const sreq = snap?.requests?.find((x) => x.id === payReq);
+ok('Admin sees the request with its days and priced lines', sreq?.days?.length === 2 && sreq.days.some((d) => d.lines?.[0]?.rate == 1), r.error ?? JSON.stringify(sreq)?.slice(0, 120));
+ok('Admin sees employees with today status', snap?.employees?.find((e) => e.id === ID.juan)?.today === 'timed_out', JSON.stringify(snap?.employees?.map((e) => e.today)));
+ok('Admin sees the employee address (M2-25)', snap?.employees?.every((e) => 'address' in e), JSON.stringify(snap?.employees?.map((e) => Object.keys(e))));
+
+r = await as('dina', `select public.admin_save_line($1, $2, $3, $4, 8)`, [payReq, day1, uuid(1), attach]);
+ok('Admin changes pieces (and becomes the reviewer)', !r.error, r.error);
+r = await db.query(`select pieces, original_pieces from public.output_lines where id = $1`, [uuid(1)]);
+ok('The employee\'s number is kept ("Changed 12 to 8")', r.rows[0].pieces === 8 && r.rows[0].original_pieces === 12);
+r = await as('rosa', `select public.admin_save_line($1, $2, $3, $4, 9)`, [payReq, day1, uuid(1), attach]);
+ok('Another admin cannot change it', r.error?.includes('NOT_YOUR_REQUEST'), r.error?.slice(0, 50));
+r = await as('rosa', `select public.admin_mark_paid($1, 'cash')`, [payReq]);
+ok('Another admin cannot pay it', r.error?.includes('NOT_YOUR_REQUEST'), r.error?.slice(0, 50));
+r = await as('juan', `select public.employee_snapshot() s`);
+const notices = val(r, 's')?.notices;
+ok('Employee is told about the change (in the app)', notices?.length === 1 && notices[0].read === false && notices[0].by === 'Dina', r.error ?? JSON.stringify(notices));
+await as('juan', `select public.mark_my_notices_read()`);
+r = await as('juan', `select public.employee_snapshot() s`);
+ok('Notices can be marked read', val(r, 's')?.notices?.[0]?.read === true);
+
+// A style without prices: an operation of "Polo Jack" with no rate, in the Sewer list.
+await db.exec(`insert into public.garments (name) values ('Polo Jack');
+  insert into public.operations (garment_id, name, sequence) select id, 'Hemming', 1 from public.garments where name = 'Polo Jack';
+  insert into public.job_role_operations select jr.id, o.id from public.job_roles jr, public.operations o
+    join public.garments g on g.id = o.garment_id where jr.name = 'Sewer' and g.name = 'Polo Jack';`);
+const jack = (await db.query(`select o.id from public.operations o join public.garments g on g.id = o.garment_id where g.name = 'Polo Jack'`)).rows[0].id;
+r = await as('dina', `select public.admin_save_line($1, $2, $3, $4, 5)`, [payReq, day1, uuid(5), jack]);
+ok('Admin adds a missing line', !r.error && (await db.query(`select added_in_review from public.output_lines where id = $1`, [uuid(5)])).rows[0]?.added_in_review === true, r.error);
+r = await as('dina', `select public.admin_mark_paid($1, 'cash')`, [payReq]);
+ok('A line without a price blocks payment', r.error?.includes('RATE_PENDING'), r.error?.slice(0, 50));
+r = await as('dina', `select public.admin_delete_line($1, $2)`, [payReq, uuid(5)]);
+ok("Deleting Dina's own added line removes it", !r.error && (await db.query(`select count(*)::int n from public.output_lines where id = $1`, [uuid(5)])).rows[0].n === 0, r.error);
+r = await as('dina', `select public.admin_mark_paid($1, 'gcash', '  ref 77  ') t`, [payReq]);
+ok('Admin pays the full total (8 x 1.00)', Number(val(r, 't')) === 8, r.error ?? JSON.stringify(r.rows));
+r = await db.query(`select status, paid_amount, method, note, (select count(*)::int from public.work_days where request_id = $1 and status = 'paid') days from public.payment_requests where id = $1`, [payReq]);
+ok('Request and its days are Paid; note tidied', r.rows[0].status === 'paid' && Number(r.rows[0].paid_amount) === 8 && r.rows[0].method === 'gcash' && r.rows[0].note === 'ref 77' && r.rows[0].days === 2, JSON.stringify(r.rows[0]));
+r = await as('dina', `select public.admin_mark_paid($1, 'cash')`, [payReq]);
+ok('Cannot be paid twice', r.error?.includes('ALREADY_PAID'), r.error?.slice(0, 50));
+
+r = await as('dina', `select public.admin_save_line($1, $2, $3, $4, 12)`, [payReq, day1, uuid(1), attach]);
+r = await db.query(`select paid_amount, previous_amount, adjusted_by from public.payment_requests where id = $1`, [payReq]);
+ok('Editing paid output adjusts the payment ("Adjusted by")', Number(r.rows[0].paid_amount) === 12 && Number(r.rows[0].previous_amount) === 8 && r.rows[0].adjusted_by === ID.dina, JSON.stringify(r.rows[0]));
+r = await as('dina', `select public.admin_save_line($1, $2, $3, $4, 3)`, [payReq, day1, uuid(1), jack]);
+ok('A paid line cannot be changed to one without a price', r.error?.includes('NO_RATE_FOR_PAID'), r.error?.slice(0, 50));
+r = await db.query(`select paid_amount from public.payment_requests where id = $1`, [payReq]);
+ok('...and nothing changed', Number(r.rows[0].paid_amount) === 12);
+r = await as('dina', `select public.admin_delete_line($1, $2)`, [payReq, uuid(1)]);
+r = await db.query(`select removed_at is not null rm, (select paid_amount from public.payment_requests where id = $2) amt from public.output_lines where id = $1`, [uuid(1), payReq]);
+ok("Deleting the employee's line keeps it as removed; payment follows (0)", r.rows[0].rm === true && Number(r.rows[0].amt) === 0, JSON.stringify(r.rows[0]));
+
+// --- Offline sync (migration 11): the phone's day id and time -------------------
+await db.exec(`update public.profiles set allow_time_in_again = true where id = '${ID.maria}'`);
+r = await as('maria', `select public.time_out($1, null)`, [mday]);
+const offId = uuid(60);
+const twoHoursAgo = new Date(Date.now() - 2 * 3600e3).toISOString();
+r = await as('maria', `select public.time_in($1, $2, true) id`, [offId, twoHoursAgo]);
+ok('Offline Time in keeps the phone\'s day id', val(r, 'id') === offId, r.error);
+r = await db.query(`select time_in, saved_offline from public.work_days where id = $1`, [offId]);
+ok("...the phone's time and the Saved offline mark", Math.abs(new Date(r.rows[0].time_in) - new Date(twoHoursAgo)) < 1000 && r.rows[0].saved_offline === true, JSON.stringify(r.rows[0]));
+r = await as('maria', `select public.time_in($1, $2, true) id`, [offId, twoHoursAgo]);
+ok('Sending the same offline Time in again adds nothing', val(r, 'id') === offId && (await db.query(`select count(*)::int n from public.work_days where employee_id = $1`, [ID.maria])).rows[0].n === 2, r.error);
+r = await as('maria', `select public.save_line($1, $2, $3, 7)`, [uuid(61), offId, trim]);
+r = await as('maria', `select public.time_out($1, null, $2, true)`, [offId, new Date(Date.now() + 3600e3).toISOString()]);
+r = await db.query(`select time_out <= now() + interval '1 minute' ok from public.work_days where id = $1`, [offId]);
+ok('A time in the future is not believed (server time used)', r.rows[0].ok === true);
 
 // Accounts and audit.
 r = await as('dina', `update public.profiles set full_name = 'X' where id = $1 returning id`, [ID.juan]);
@@ -216,7 +303,7 @@ r = await as('ken', `select public.account_has_history($1) h`, ['00000000-0000-0
 ok('Account without history can be deleted', r.rows?.[0]?.h === false, r.error);
 r = await as('ken', `update public.profiles set is_active = false where id = $1 returning is_active`, [ID.maria]);
 ok('Super Admin deactivates an account', r.rows?.[0]?.is_active === false, r.error);
-r = await as('maria', `select count(*)::int n from public.output_entries`);
+r = await as('maria', `select count(*)::int n from public.work_days`);
 ok('A deactivated account loses access to its data', r.rows?.[0].n === 0 || !!r.error);
 r = await as('maria', `select count(*)::int n from public.profiles`);
 ok('A deactivated account cannot even read its own profile', r.rows?.[0].n === 0 || !!r.error);

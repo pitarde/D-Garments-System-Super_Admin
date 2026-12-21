@@ -10,20 +10,26 @@
 -- Safe to run more than once.
 -- =====================================================================
 
+-- Updated 2026-12-19: the job roles are now Sewer, Trimmer/Folder and
+-- All Around, all per piece (see migration 20261219000001). This file
+-- seeds the new names so running it again never brings Trimmer back.
 insert into public.job_roles (name, default_pay_unit) values
-  ('Sewer',   'piece'),
-  ('Trimmer', 'dozen'),
-  ('Folder',  'dozen')
+  ('Sewer',          'piece'),
+  ('Trimmer/Folder', 'piece'),
+  ('All Around',     'piece')
 on conflict (name) do nothing;
 
-insert into public.garments (name) values ('Uniform – Polo Straight')
+-- Updated 2026-12-19: style is named 'Polo Straight' (migration
+-- 20261219000002 renames it on databases seeded before), so running this
+-- again never adds a second copy.
+insert into public.garments (name) values ('Polo Straight')
 on conflict (name) do nothing;
 
 insert into public.operations (garment_id, name, sequence, pay_unit)
 select g.id, op.name, op.sequence, op.pay_unit::public.pay_unit
 from public.garments g
 cross join (values
-  ('Collar prep to body', 1,  'piece'),
+  ('Collar Prep to Body', 1,  'piece'),
   ('Join Shoulder',       2,  'piece'),
   ('Attach Sleeve',       3,  'piece'),
   ('Side Close',          4,  'piece'),
@@ -34,9 +40,9 @@ cross join (values
   ('Button Hole',         9,  'piece'),
   ('Marking',             10, 'piece'),
   ('Button Sew',          11, 'piece'),
-  ('Trim',                12, 'dozen'),
+  ('Trim',                12, 'piece'),
   ('Packing',             13, 'piece'),
   ('QC',                  14, 'piece')
 ) as op (name, sequence, pay_unit)
-where g.name = 'Uniform – Polo Straight'
+where g.name = 'Polo Straight'
 on conflict (garment_id, name) do nothing;

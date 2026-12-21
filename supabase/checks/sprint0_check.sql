@@ -4,14 +4,13 @@
 -- =====================================================================
 with expected_tables(name) as (
   values ('job_roles'), ('profiles'), ('garments'), ('operations'),
-         ('job_role_operations'), ('operation_rates'), ('output_entries'),
-         ('payrolls'), ('payroll_items'), ('payout_requests'), ('payments'),
-         ('adjustments'), ('audit_logs')
+         ('job_role_operations'), ('operation_rates'), ('payment_requests'),
+         ('work_days'), ('output_lines'), ('output_changes'), ('audit_logs')
 ),
 checks(check_name, ok, detail) as (
-  select 'All 13 tables exist',
-         count(c.relname) = 13,
-         count(c.relname) || ' of 13 found'
+  select 'All 11 tables exist',
+         count(c.relname) = 11,
+         count(c.relname) || ' of 11 found'
   from expected_tables e
   left join pg_class c on c.relname = e.name and c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
   union all
@@ -22,7 +21,7 @@ checks(check_name, ok, detail) as (
   where c.relnamespace = 'public'::regnamespace
   union all
   select 'Security rules (policies) exist',
-         count(*) >= 35, count(*) || ' policies'
+         count(*) >= 20, count(*) || ' policies'
   from pg_policies where schemaname = 'public'
   union all
   select 'Signed-out users cannot read tables',
@@ -36,14 +35,14 @@ checks(check_name, ok, detail) as (
   join pg_class c on c.oid = t.tgrelid
   where c.relnamespace = 'public'::regnamespace and not t.tgisinternal
   union all
-  select 'Job roles seeded (Sewer, Trimmer, Folder)',
+  select 'Active job roles (Sewer, Trimmer/Folder, All Around)',
          count(*) = 3, count(*) || ' job roles'
-  from public.job_roles where name in ('Sewer', 'Trimmer', 'Folder')
+  from public.job_roles where is_active and name in ('Sewer', 'Trimmer/Folder', 'All Around')
   union all
   select 'Polo Straight has 14 operations',
          count(*) = 14, count(*) || ' operations'
   from public.operations o join public.garments g on g.id = o.garment_id
-  where g.name = 'Uniform – Polo Straight'
+  where g.name = 'Polo Straight'
 )
 select case when ok then 'PASS' else 'FAIL' end as result, check_name, detail
 from checks;

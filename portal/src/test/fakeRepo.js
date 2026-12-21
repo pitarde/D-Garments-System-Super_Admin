@@ -24,7 +24,7 @@ export function createFakeRepo(overrides = {}) {
       { ...ken, id: 'm', fullName: 'Maria Reyes', email: 'maria@gmail.com', role: Role.employee,
         workerType: 'inside', jobRoleId: 'r1', jobRoleName: 'Sewer', lastSeenAt: daysAgo(1) },
       { ...ken, id: 'j', fullName: 'Joel Lim', email: 'joel@gmail.com', role: Role.employee,
-        workerType: 'outside', jobRoleId: 'r2', jobRoleName: 'Trimmer', lastSeenAt: daysAgo(20) },
+        workerType: 'outside', jobRoleId: 'r2', jobRoleName: 'Trimmer/Folder', lastSeenAt: daysAgo(20) },
       { ...ken, id: 'd', fullName: 'Dina', email: 'dina@gmail.com', role: Role.admin, isActive: false },
     ],
     reqs: [
@@ -32,7 +32,7 @@ export function createFakeRepo(overrides = {}) {
         address: 'Sample address', workerType: 'inside', jobRoleName: 'Sewer', declined: false,
         declineReason: null, createdAt: NOW },
       { id: 'q2', fullName: 'Ben Cruz', email: 'ben@gmail.com', mobileNo: '0917 000 0001',
-        address: 'Sample address', workerType: 'outside', jobRoleName: 'Folder', declined: true,
+        address: 'Sample address', workerType: 'outside', jobRoleName: 'Trimmer/Folder', declined: true,
         declineReason: 'Wrong job role', createdAt: NOW },
     ],
     hasSession: async () => repo.session,
@@ -63,7 +63,7 @@ export function createFakeRepo(overrides = {}) {
     accounts: async () => repo.people,
     jobRoles: async () => [
       { id: 'r1', name: 'Sewer' },
-      { id: 'r2', name: 'Trimmer' },
+      { id: 'r2', name: 'Trimmer/Folder' },
     ],
     createAccount: async (input) => {
       repo.calls.push(['create', input]);
