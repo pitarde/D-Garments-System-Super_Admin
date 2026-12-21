@@ -5,12 +5,23 @@ import { useConfirm } from '../components/ui.jsx';
 import { OverviewPage } from './OverviewPage.jsx';
 import { RequestsPage } from './RequestsPage.jsx';
 import { AccountsPage } from './AccountsPage.jsx';
+import { CatalogPage } from './CatalogPage.jsx';
+import { Icon } from '../components/icons.jsx';
 
+/**
+ * Menu icons = the app's Material icons (Ken, 2026-12-21: one icon set for
+ * the app and the portal). Outlined when not selected, filled when
+ * selected – like the app's bottom bar. Same meaning, same icon:
+ * home = Home/Overview, groups = people (Dina's Employees, Accounts),
+ * how_to_reg = sign-up requests, checkroom = styles and prices.
+ */
 const tabs = [
-  { id: 'overview', label: 'navOverview', icon: '▦' },
-  { id: 'requests', label: 'navRequests', icon: '✓' },
-  { id: 'accounts', label: 'navAccounts', icon: '👥' },
+  { id: 'overview', label: 'navOverview', icon: 'home' },
+  { id: 'requests', label: 'navRequests', icon: 'how_to_reg' },
+  { id: 'accounts', label: 'navAccounts', icon: 'groups' },
+  { id: 'catalog', label: 'navCatalog', icon: 'checkroom' },
 ];
+const tabIcon = (x, on) => (on ? x.icon : `${x.icon}_outlined`);
 
 /**
  * Signed-in layout (GPT's Module 1 draft): navy side menu from 840 px, a
@@ -58,7 +69,7 @@ export function Shell({ me }) {
             onClick={() => setTab(x.id)}
           >
             <span aria-hidden="true" className="side-icon">
-              {x.icon}
+              <Icon name={tabIcon(x, tab === x.id)} size={22} />
             </span>
             {t(x.label)}
           </button>
@@ -78,12 +89,14 @@ export function Shell({ me }) {
               title={t('languageLabel')}
               onClick={() => setLang(lang === 'en' ? 'fil' : 'en')}
             >
+              <Icon name="language" size={18} />
               {lang === 'en' ? 'EN · FIL' : 'FIL · EN'}
             </button>
             <span className="top-user">
               {me.fullName} · {t('superAdmin')}
             </span>
             <button type="button" className="btn btn-outline btn-small" onClick={logOut}>
+              <Icon name="logout" size={18} />
               {t('logout')}
             </button>
           </div>
@@ -93,6 +106,7 @@ export function Shell({ me }) {
           {tab === 'overview' && <OverviewPage me={me} version={version} onOpen={setTab} />}
           {tab === 'requests' && <RequestsPage version={version} onChanged={changed} />}
           {tab === 'accounts' && <AccountsPage me={me} version={version} onChanged={changed} />}
+          {tab === 'catalog' && <CatalogPage version={version} onChanged={changed} />}
         </main>
       </div>
 
@@ -105,7 +119,7 @@ export function Shell({ me }) {
             aria-current={tab === x.id ? 'page' : undefined}
             onClick={() => setTab(x.id)}
           >
-            <span aria-hidden="true">{x.icon}</span>
+            <Icon name={tabIcon(x, tab === x.id)} size={24} />
             <span>{t(x.label)}</span>
           </button>
         ))}

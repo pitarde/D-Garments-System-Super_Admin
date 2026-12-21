@@ -64,6 +64,16 @@ export function errorText(t, error) {
       return t('errorResetLinkInvalid');
     case PortalError.nameTaken:
       return t('errorNameTaken');
+    case PortalError.catalogNameTaken:
+      return t('errorCatalogNameTaken');
+    case PortalError.catalogNameInvalid:
+      return t('errorCatalogNameInvalid');
+    case PortalError.priceInvalid:
+      return t('errorPriceInvalid');
+    case PortalError.priceDatePast:
+      return t('errorPriceDatePast');
+    case PortalError.priceLocked:
+      return t('errorPriceLocked');
     default:
       return t('errorGeneric');
   }

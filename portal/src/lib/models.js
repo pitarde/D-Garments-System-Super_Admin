@@ -16,6 +16,12 @@ export const PortalError = {
   serverFunction: 'serverFunction',
   resetLinkInvalid: 'resetLinkInvalid',
   nameTaken: 'nameTaken',
+  // Module 3 – catalog and prices
+  catalogNameTaken: 'catalogNameTaken',
+  catalogNameInvalid: 'catalogNameInvalid',
+  priceInvalid: 'priceInvalid',
+  priceDatePast: 'priceDatePast',
+  priceLocked: 'priceLocked',
 };
 
 export class PortalException extends Error {
@@ -47,6 +53,10 @@ export const FieldLimits = {
   password: 64,
   reason: 200,
   search: 60,
+  // Module 3: style / operation names (the database allows 2–60) and a
+  // price typed as text, e.g. "1,250.50".
+  catalogName: 60,
+  price: 9,
 };
 
 export const emailPattern = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -110,4 +120,78 @@ export function requestFromRow(j) {
 /** Result of approve / create / "Generate password": shown once. */
 export function passwordResultFrom(j) {
   return { password: String(j?.password ?? ''), emailSent: j?.email_sent === true };
+}
+
+// ------------------------------------------------------------ Module 3: catalog
+
+/** The highest price the database accepts for one piece. */
+export const MAX_PRICE = 99999.99;
+
+/**
+ * Reads a price typed by the Super Admin: "1.08", "₱6", "1,250.50".
+ * Returns a number with at most 2 decimals, or null when it is not a valid
+ * price (empty, 0, negative, more than 2 decimals, above MAX_PRICE).
+ */
+export function parsePrice(text) {
+  const clean = String(text ?? '').replace(/[₱,\s]/g, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(clean)) return null;
+  const n = Number(clean);
+  return n > 0 && n <= MAX_PRICE ? n : null;
+}
+
+/** ₱1.08 / ₱1,250.00 (always 2 decimals, like the app). */
+export const peso = (n) =>
+  `₱${Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** A–Z by name, ignoring capitals (Ken, M3-17 note: no manual order). */
+export const sortAZ = (items) =>
+  [...items].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+
+/** catalog_admin_snapshot() → the shape the Catalog page uses (A–Z). */
+export function catalogFromJson(j) {
+  const today = String(j?.today ?? '');
+  const jobRoles = (j?.job_roles ?? []).map((r) => ({
+    id: r.id,
+    name: r.name,
+    getsAll: r.gets_all === true,
+  }));
+  const styles = sortAZ(j?.styles ?? []).map((s) => ({
+    id: s.id,
+    name: s.name,
+    active: s.active !== false,
+    operations: sortAZ(s.operations ?? []).map((o) => {
+      const rates = (o.rates ?? []).map((r) => ({
+        id: r.id,
+        rate: Number(r.rate),
+        from: String(r.from),
+        setAt: r.set_at ? new Date(r.set_at) : null,
+        setBy: r.set_by ?? null,
+      }));
+      // Planned = starts after today; the soonest one is "next".
+      const planned = rates.filter((r) => r.from > today).sort((a, b) => (a.from < b.from ? -1 : 1));
+      return {
+        id: o.id,
+        name: o.name,
+        sequence: o.sequence,
+        active: o.active !== false,
+        jobRoleIds: o.job_role_ids ?? [],
+        rate: o.rate == null ? null : Number(o.rate),
+        lines: Number(o.lines ?? 0),
+        rates,
+        planned,
+        next: planned[0] ?? null,
+      };
+    }),
+  }));
+  return { today, jobRoles, styles };
+}
+
+/** Counts for a style (or the whole catalog): on, rate pending, planned. */
+export function catalogCounts(operations) {
+  const on = operations.filter((o) => o.active);
+  return {
+    operations: on.length,
+    pending: on.filter((o) => o.rate == null).length,
+    planned: on.filter((o) => o.next).length,
+  };
 }

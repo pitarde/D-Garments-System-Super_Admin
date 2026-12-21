@@ -77,10 +77,13 @@ ok('Rate history cannot be edited', !!r.error || r.rows?.length === 0);
 // Starting assignments (migration 20261219000001): Sewer has no Trim; Trimmer/Folder has Trim.
 r = await db.query(`select jr.name, count(*)::int n from public.job_role_operations jro join public.job_roles jr on jr.id = jro.job_role_id group by jr.name order by jr.name`);
 ok('Starting operations: All Around 14, Sewer 10, Trimmer/Folder 4', JSON.stringify(r.rows) === JSON.stringify([{ name: 'All Around', n: 14 }, { name: 'Sewer', n: 10 }, { name: 'Trimmer/Folder', n: 4 }]), JSON.stringify(r.rows));
+// Module 3 (Ken, 2026-12-21): job role assignments are set by the Super Admin, not Dina.
 r = await as('dina', `delete from public.job_role_operations jro using public.job_roles jr where jr.id = jro.job_role_id and jr.name = 'Trimmer/Folder' and jro.operation_id = $1 returning 1`, [trim]);
-ok('Admin removes an operation from a job role', !r.error && r.rows?.length === 1, r.error);
-r = await as('dina', `insert into public.job_role_operations select jr.id, $1 from public.job_roles jr where jr.name = 'Trimmer/Folder'`, [trim]);
-ok('Admin assigns operations to a job role', !r.error, r.error);
+ok('Admin can NOT remove an operation from a job role', !!r.error || r.rows?.length === 0, r.error);
+r = await as('ken', `delete from public.job_role_operations jro using public.job_roles jr where jr.id = jro.job_role_id and jr.name = 'Trimmer/Folder' and jro.operation_id = $1 returning 1`, [trim]);
+ok('Super Admin removes an operation from a job role', !r.error && r.rows?.length === 1, r.error);
+r = await as('ken', `insert into public.job_role_operations select jr.id, $1 from public.job_roles jr where jr.name = 'Trimmer/Folder'`, [trim]);
+ok('Super Admin assigns operations to a job role', !r.error, r.error);
 
 // =========================== Module 2: output, requests, review (migration 10) ===========================
 ID.rosa = '00000000-0000-0000-0000-00000000000e';
@@ -345,6 +348,121 @@ r = await as(null, `select public.password_changed()`);
 ok('Signed-out users cannot call password_changed', !!r.error);
 r = await as('ken', `update public.profiles set must_change_password = true where id = $1 returning id`, [ID.juan]);
 ok('Super Admin can set the mark (Generate password)', r.rows?.length === 1, r.error);
+
+
+// =========================== Module 3: catalog and prices (Ken, 2026-12-21) ===========================
+const today = (await db.query(`select public.manila_today()::text d`)).rows[0].d;
+const dayOff = async (n) => (await db.query(`select (public.manila_today() + $1::int)::text d`, [n])).rows[0].d;
+const roleId = async (name) => (await db.query(`select id from public.job_roles where name = $1`, [name])).rows[0].id;
+const trimmer = await roleId('Trimmer/Folder');
+const rolesOf = async (opId) => (await db.query(`select j.name from public.job_role_operations x join public.job_roles j on j.id = x.job_role_id where x.operation_id = $1 order by j.name`, [opId])).rows.map((x) => x.name).join(',');
+
+r = await as('juan', `select public.sa_save_style(null, 'Blouse')`);
+ok('Employee cannot add a style', r.error?.includes('NOT_SUPER_ADMIN'), r.error?.slice(0, 50));
+r = await as('dina', `select public.sa_save_style(null, 'Blouse')`);
+ok('Admin cannot add a style', r.error?.includes('NOT_SUPER_ADMIN'), r.error?.slice(0, 50));
+r = await as('ken', `select public.sa_save_style(null, '  Blouse   Plain ') id`);
+const blouse = val(r, 'id');
+ok('Super Admin adds a style (name tidied)', !!blouse && (await db.query(`select name from public.garments where id = $1`, [blouse])).rows[0].name === 'Blouse Plain', r.error);
+r = await as('ken', `select public.sa_save_style(null, 'blouse plain')`);
+ok('Style names are unique, ignoring case', r.error?.includes('NAME_TAKEN'), r.error?.slice(0, 50));
+r = await as('ken', `select public.sa_save_style(null, 'B')`);
+ok('A style name needs 2 to 60 characters', r.error?.includes('NAME_INVALID'), r.error?.slice(0, 50));
+r = await as('ken', `select public.sa_save_style($1, 'Blouse')`, [blouse]);
+ok('Super Admin renames a style', !r.error && (await db.query(`select name from public.garments where id = $1`, [blouse])).rows[0].name === 'Blouse', r.error);
+
+r = await as('ken', `select public.sa_save_operation(null, $1, 'Sew Collar', $2::uuid[]) id`, [blouse, [sewer]]);
+const collar = val(r, 'id');
+ok('New operation: chosen job roles + All Around automatically', (await rolesOf(collar)) === 'All Around,Sewer', r.error ?? await rolesOf(collar));
+r = await as('ken', `select public.sa_save_operation(null, $1, 'Hem', '{}'::uuid[]) id`, [blouse]);
+const hem = val(r, 'id');
+ok('An operation with no job role still goes to All Around', (await rolesOf(hem)) === 'All Around', r.error);
+ok('New operations go to the end of the list', (await db.query(`select sequence from public.operations where id = $1`, [hem])).rows[0].sequence === 2);
+r = await as('ken', `select public.sa_save_operation(null, $1, 'sew collar', '{}'::uuid[])`, [blouse]);
+ok('Operation names are unique within a style', r.error?.includes('NAME_TAKEN'), r.error?.slice(0, 50));
+await db.exec(`insert into public.operations (garment_id, name, sequence) values ('${blouse}', 'Direct Insert', 9)`);
+ok('All Around gets every operation, also ones added another way', (await rolesOf((await db.query(`select id from public.operations where name = 'Direct Insert'`)).rows[0].id)) === 'All Around');
+r = await as('ken', `select public.sa_save_operation($1, null, 'Sew Collar', $2::uuid[])`, [collar, [trimmer]]);
+ok('Changing job roles keeps All Around', (await rolesOf(collar)) === 'All Around,Trimmer/Folder', await rolesOf(collar));
+r = await as('ken', `select public.sa_save_operation($1, null, 'Sew Collar', $2::uuid[])`, [collar, [sewer]]);
+r = await as('dina', `select public.sa_save_operation($1, null, 'X Collar', '{}'::uuid[])`, [collar]);
+ok('Admin cannot edit operations', r.error?.includes('NOT_SUPER_ADMIN'), r.error?.slice(0, 50));
+
+// Ken (M3-17 note): no up/down arrows; everything is listed A–Z.
+r = await as('ken', `select public.sa_move_operation($1, true)`, [hem]);
+ok('The move up/down function is gone', !!r.error, r.error?.slice(0, 60));
+r = await as('ken', `select public.catalog_admin_snapshot() s`);
+ok('Portal view lists the operations A–Z', JSON.stringify(val(r, 's')?.styles?.find((x) => x.name === 'Blouse')?.operations?.map((o) => o.name)) === JSON.stringify(['Direct Insert', 'Hem', 'Sew Collar']), JSON.stringify(val(r, 's')?.styles?.find((x) => x.name === 'Blouse')?.operations?.map((o) => o.name)));
+const styleNames = val(r, 's')?.styles?.map((x) => x.name) ?? [];
+ok('Portal view lists the styles A–Z', JSON.stringify(styleNames) === JSON.stringify([...styleNames].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))), JSON.stringify(styleNames));
+
+r = await as('juan', `select public.employee_snapshot() s`);
+let cat = val(r, 's')?.catalog ?? [];
+ok('Sewer sees the new style operation with no price yet', cat.some((c) => c.style === 'Blouse' && c.operation === 'Sew Collar' && c.rate === null), JSON.stringify(cat.filter((c) => c.style === 'Blouse')));
+const catKeys = cat.map((c) => `${c.style.toLowerCase()}\u0000${c.operation.toLowerCase()}`);
+ok('The app list is A–Z by style, then operation', JSON.stringify(catKeys) === JSON.stringify([...catKeys].sort()), JSON.stringify(cat.slice(0, 4)));
+
+// A line recorded earlier while "Rate pending".
+await db.exec(`insert into public.work_days (id, employee_id, work_date, status, time_out) values ('${uuid(90)}', '${ID.juan}', '${await dayOff(-10)}', 'recorded', now());
+  insert into public.output_lines (id, work_day_id, operation_id, pieces) values ('${uuid(91)}', '${uuid(90)}', '${collar}', 10);`);
+r = await as('ken', `select public.sa_set_price($1, 2.50, $2::date)`, [collar, await dayOff(-1)]);
+ok('A price cannot start in the past', r.error?.includes('PRICE_DATE_PAST'), r.error?.slice(0, 50));
+for (const bad of [0, -1, 1.234, 100000]) {
+  r = await as('ken', `select public.sa_set_price($1, $2, null)`, [collar, bad]);
+  ok(`Price ${bad} is refused`, r.error?.includes('PRICE_INVALID'), r.error?.slice(0, 50));
+}
+r = await as('dina', `select public.sa_set_price($1, 2.50, null)`, [collar]);
+ok('Admin cannot set prices', r.error?.includes('NOT_SUPER_ADMIN'), r.error?.slice(0, 50));
+r = await as('ken', `select public.sa_set_price($1, 2.50, null)::text d`, [collar]);
+ok('The FIRST price also covers the work recorded before ("Rate pending" lines)', val(r, 'd') === await dayOff(-10), r.error ?? val(r, 'd'));
+r = await db.query(`select public.rate_on($1, $2::date) r`, [collar, await dayOff(-10)]);
+ok('...so the old line now has a price', Number(r.rows[0].r) === 2.5);
+
+r = await as('ken', `select public.sa_set_price($1, 3.00, null)::text d`, [collar]);
+ok('A new price starts today', val(r, 'd') === today, r.error);
+r = await db.query(`select public.rate_on($1, $2::date) old, public.rate_on($1, $3::date) now`, [collar, await dayOff(-10), today]);
+ok('Earlier work keeps the old price; today uses the new one', Number(r.rows[0].old) === 2.5 && Number(r.rows[0].now) === 3, JSON.stringify(r.rows[0]));
+r = await as('ken', `select public.sa_set_price($1, 3.25, null)`, [collar]);
+r = await db.query(`select count(*)::int n, max(rate) m from public.operation_rates where operation_id = $1 and effective_from = $2::date`, [collar, today]);
+ok("Today's price can be corrected the same day (replaced, not added)", r.rows[0].n === 1 && Number(r.rows[0].m) === 3.25, JSON.stringify(r.rows[0]));
+
+const future = await dayOff(30);
+r = await as('ken', `select public.sa_set_price($1, 4.00, $2::date)`, [collar, future]);
+ok('A price can be planned for a later date', !r.error && Number((await db.query(`select public.rate_on($1, $2::date) r`, [collar, today])).rows[0].r) === 3.25, r.error);
+r = await as('ken', `select public.sa_set_price($1, 4.50, $2::date)`, [collar, future]);
+ok('A planned price on the same date is replaced', (await db.query(`select count(*)::int n from public.operation_rates where operation_id = $1 and effective_from = $2::date and rate = 4.5`, [collar, future])).rows[0].n === 1, r.error);
+const planned = (await db.query(`select id from public.operation_rates where operation_id = $1 and effective_from = $2::date`, [collar, future])).rows[0].id;
+const inEffect = (await db.query(`select id from public.operation_rates where operation_id = $1 and effective_from = $2::date`, [collar, today])).rows[0].id;
+r = await as('ken', `select public.sa_cancel_price($1)`, [inEffect]);
+ok('A price in effect cannot be cancelled', r.error?.includes('PRICE_LOCKED'), r.error?.slice(0, 50));
+r = await as('ken', `delete from public.operation_rates where operation_id = $1 returning id`, [collar]);
+ok('Prices cannot be deleted directly', !!r.error || r.rows?.length === 0);
+r = await as('ken', `select public.sa_cancel_price($1)`, [planned]);
+ok('A planned price can be cancelled', !r.error && (await db.query(`select count(*)::int n from public.operation_rates where id = $1`, [planned])).rows[0].n === 0, r.error);
+
+r = await as('ken', `select public.catalog_admin_snapshot() s`);
+const cs = val(r, 's');
+const bl = cs?.styles?.find((x) => x.name === 'Blouse');
+const sc = bl?.operations?.find((o) => o.name === 'Sew Collar');
+ok('Portal view: styles, operations, job roles, price now and history', Number(sc?.rate) === 3.25 && sc?.rates?.length === 2 && sc?.lines === 1 && sc?.job_role_ids?.length === 2 && cs.job_roles.some((j) => j.gets_all), r.error ?? JSON.stringify(sc)?.slice(0, 150));
+r = await as('dina', `select public.catalog_admin_snapshot() s`);
+ok('Admin can view the catalog', !r.error);
+r = await as('juan', `select public.catalog_admin_snapshot() s`);
+ok('Employee cannot open the portal catalog view', r.error?.includes('NOT_SUPER_ADMIN'), r.error?.slice(0, 50));
+
+r = await as('ken', `select public.sa_set_operation_active($1, false)`, [hem]);
+r = await as('juan', `select public.employee_snapshot() s`);
+cat = val(r, 's')?.catalog ?? [];
+ok('A switched-off operation leaves the employee list', !cat.some((c) => c.operation === 'Hem') && cat.some((c) => c.operation === 'Sew Collar'));
+r = await as('ken', `select public.sa_set_style_active($1, false)`, [blouse]);
+r = await as('juan', `select public.employee_snapshot() s`);
+cat = val(r, 's')?.catalog ?? [];
+ok('A switched-off style leaves the employee list', !cat.some((c) => c.style === 'Blouse'));
+r = await db.query(`select public.role_has_operation($1, $2) ok`, [ID.juan, collar]);
+ok('...and its operations can no longer be recorded', r.rows[0].ok === false);
+r = await as('ken', `select public.sa_set_style_active($1, true)`, [blouse]);
+r = await db.query(`select public.role_has_operation($1, $2) ok`, [ID.juan, collar]);
+ok('Switching the style on again brings it back', r.rows[0].ok === true);
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
 process.exit(failures ? 1 : 0);

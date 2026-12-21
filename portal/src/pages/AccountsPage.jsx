@@ -27,6 +27,7 @@ import {
   usePasswordOnce,
 } from '../components/ui.jsx';
 import { Metrics, PageHead } from './Shell.jsx';
+import { Icon } from '../components/icons.jsx';
 
 /** Accounts: search and filters, 15-day flags, create, edit and access. */
 export function AccountsPage({ version, onChanged }) {
@@ -97,7 +98,7 @@ export function AccountsPage({ version, onChanged }) {
         subtitle={t('accountsSubtitle')}
         action={
           <button type="button" className="btn btn-primary" onClick={() => openForm(null)}>
-            ＋ {t('addAccount')}
+            <Icon name="add" /> {t('addAccount')}
           </button>
         }
       />

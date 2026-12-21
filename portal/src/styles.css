@@ -410,17 +410,33 @@ textarea.input {
   user-select: all;
   overflow-wrap: anywhere;
 }
+/* Messages float at the TOP, just under the top bar, like the app (Ken,
+   2026-12-21; app M2-27/31). Fixed position: nothing on the page moves,
+   and clicks pass through to the page underneath. */
 .toast {
   position: fixed;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  top: 76px;
+  margin: 0 auto;
+  width: fit-content;
   background: #1f2d3a;
   color: #fff;
+  font-weight: 700;
   padding: 12px 18px;
-  border-radius: 10px;
+  border-radius: 20px;
+  box-shadow: 0 4px 14px #0003;
   z-index: 30;
-  max-width: calc(100vw - 32px);
+  max-width: min(420px, calc(100vw - 32px));
+  text-align: center;
+  pointer-events: none;
+  animation: toast-in 0.22s ease-out;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
 }
 .form-grid {
   display: grid;
@@ -749,8 +765,9 @@ textarea.input {
   box-shadow: inset 3px 0 #55c4b8;
 }
 .side-icon {
-  width: 20px;
-  text-align: center;
+  width: 22px;
+  display: inline-flex;
+  justify-content: center;
 }
 .shell-main {
   min-width: 0;
@@ -1065,6 +1082,142 @@ textarea.input {
 }
 .table td.ellipsis {
   max-width: 240px;
+}
+
+/* ------------------------------------------- icons (Material, as in the app) */
+
+.icon {
+  flex: none;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* ------------------------------------------------- Module 3: catalog pages */
+
+.back-link {
+  margin: -4px 0 6px -6px;
+}
+.style-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: -6px 0 14px;
+}
+.style-tools + .notice {
+  margin-bottom: 14px;
+}
+.section-title {
+  font-size: 16px;
+  color: var(--navy);
+  margin: 4px 0 10px;
+}
+.sub-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--navy);
+  margin: 16px 0 6px;
+}
+.cell-end {
+  text-align: right;
+  white-space: nowrap;
+}
+.row-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+.row-off td,
+.op-card.row-off {
+  background: #fafbfc;
+}
+.row-off b {
+  color: var(--muted);
+}
+.card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+}
+.op-card {
+  cursor: default;
+  gap: 8px;
+}
+.card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 4px;
+}
+.mini-list {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+}
+.mini-list > div {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px;
+  font-size: 14px;
+}
+.mini-list dt {
+  color: var(--muted);
+}
+.mini-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.filter-selects-1 {
+  grid-template-columns: 180px;
+}
+@container (max-width: 599px) {
+  .filter-selects-1 {
+    grid-template-columns: 1fr;
+  }
+}
+.check-group {
+  border: 0;
+  padding: 0;
+  margin: 4px 0 14px;
+}
+.check-group legend {
+  font-weight: 700;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.check-row input {
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: var(--teal);
+}
+.price-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.price-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid #edf1f4;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -6,6 +6,7 @@ import {
   accountFromRow,
   requestFromRow,
   passwordResultFrom,
+  catalogFromJson,
 } from './models.js';
 
 /**
@@ -26,6 +27,13 @@ export function mapPortalError(e) {
     return new PortalException(PortalError.wrongLogin);
   }
   if (text.includes('HAS_HISTORY')) return new PortalException(PortalError.hasHistory);
+  // Module 3 (catalog functions sa_*).
+  if (text.includes('NAME_TAKEN')) return new PortalException(PortalError.catalogNameTaken);
+  if (text.includes('NAME_INVALID')) return new PortalException(PortalError.catalogNameInvalid);
+  if (text.includes('PRICE_INVALID')) return new PortalException(PortalError.priceInvalid);
+  if (text.includes('PRICE_DATE_PAST')) return new PortalException(PortalError.priceDatePast);
+  if (text.includes('PRICE_LOCKED')) return new PortalException(PortalError.priceLocked);
+  if (text.includes('NOT_SUPER_ADMIN')) return new PortalException(PortalError.notSuperAdmin);
   if (text.includes('ALREADY_REGISTERED')) return new PortalException(PortalError.alreadyRegistered);
   if (text.includes('23505') || e?.code === '23505') return new PortalException(PortalError.duplicate);
   return new PortalException(PortalError.generic, text);
@@ -200,5 +208,41 @@ export function createSupabaseRepository(db) {
     deleteAccount: async (id) => {
       await admin({ action: 'delete_account', profile_id: id });
     },
+
+    // ------------------------------------------- Module 3: catalog and prices
+    // Every change goes through a database function that checks the rules
+    // (Super Admin only, names, price limits, start dates).
+    catalog: () => run(async () => catalogFromJson(check(await db.rpc('catalog_admin_snapshot')))),
+
+    saveStyle: (id, name) =>
+      run(async () => check(await db.rpc('sa_save_style', { p_id: id ?? null, p_name: name }))),
+
+    setStyleActive: (id, active) =>
+      run(async () => check(await db.rpc('sa_set_style_active', { p_id: id, p_active: active }))),
+
+    saveOperation: (id, styleId, name, jobRoleIds) =>
+      run(async () =>
+        check(
+          await db.rpc('sa_save_operation', {
+            p_id: id ?? null,
+            p_style: styleId ?? null,
+            p_name: name,
+            p_job_roles: jobRoleIds,
+          }),
+        ),
+      ),
+
+    setOperationActive: (id, active) =>
+      run(async () => check(await db.rpc('sa_set_operation_active', { p_id: id, p_active: active }))),
+
+
+    /** Returns the date the price really starts (a first price may start earlier). */
+    setPrice: (operationId, rate, from) =>
+      run(async () =>
+        String(check(await db.rpc('sa_set_price', { p_operation: operationId, p_rate: rate, p_from: from }))),
+      ),
+
+    cancelPrice: (rateId) =>
+      run(async () => check(await db.rpc('sa_cancel_price', { p_rate_id: rateId }))),
   };
 }
