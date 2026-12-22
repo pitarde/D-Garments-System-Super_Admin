@@ -33,11 +33,20 @@ test('Side menu uses the app icons: outlined, filled when selected', async () =>
   await openCatalog();
   const menu = document.querySelector('.side-nav');
   const items = within(menu).getAllByRole('button');
-  expect(items.map((b) => b.textContent)).toEqual(['Overview', 'Sign-up requests', 'Accounts', 'Catalog']);
+  expect(items.map((b) => b.querySelector('.side-label').textContent)).toEqual([
+    'Overview',
+    'Sign-up requests',
+    'Accounts',
+    'Catalog',
+    'Work & pay',
+    'Analytics',
+    'Reports',
+    'Audit trail',
+  ]);
   for (const b of items) expect(b.querySelector('svg.icon')).not.toBeNull();
   // No old emoji / symbol icons left.
   expect(menu.textContent).not.toMatch(/[▦✓👥]/u);
-  expect(within(menu).getByRole('button', { name: 'Catalog' })).toHaveAttribute('aria-current', 'page');
+  expect(within(menu).getByRole('button', { name: /^Catalog/ })).toHaveAttribute('aria-current', 'page');
 });
 
 test('Catalog overview: styles first, counts, rate pending, switched off', async () => {

@@ -74,6 +74,8 @@ export function errorText(t, error) {
       return t('errorPriceDatePast');
     case PortalError.priceLocked:
       return t('errorPriceLocked');
+    case PortalError.rangeInvalid:
+      return t('errorRangeInvalid');
     default:
       return t('errorGeneric');
   }

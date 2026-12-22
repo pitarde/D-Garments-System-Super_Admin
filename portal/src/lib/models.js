@@ -22,6 +22,8 @@ export const PortalError = {
   priceInvalid: 'priceInvalid',
   priceDatePast: 'priceDatePast',
   priceLocked: 'priceLocked',
+  // Module 4 – oversight
+  rangeInvalid: 'rangeInvalid',
 };
 
 export class PortalException extends Error {

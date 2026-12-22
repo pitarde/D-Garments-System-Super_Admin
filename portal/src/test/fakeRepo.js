@@ -1,4 +1,6 @@
 import { PortalError, PortalException, Role, catalogFromJson } from '../lib/models.js';
+import { auditFromJson, warningsFromJson, workPayFromJson } from '../lib/oversight.js';
+import { analyticsFromJson, archivesFromJson, reportFromJson } from '../lib/insights.js';
 
 export const NOW = new Date(2026, 11, 20, 9);
 const daysAgo = (n) => new Date(NOW.getTime() - n * 24 * 60 * 60 * 1000);
@@ -172,6 +174,149 @@ export function createFakeRepo(overrides = {}) {
     cancelPrice: async (rateId) => {
       repo.calls.push(['cancelPrice', rateId]);
       for (const o of repo.styles.flatMap((st) => st.operations)) o.rates = o.rates.filter((r) => r.id !== rateId);
+    },
+    // ------------------------------------------------ Module 4 (oversight)
+    // NOW = Sun 2026-12-20 9:00; week Mon 14 – Sun 20.
+    liveListeners: [],
+    listen: (cb) => {
+      repo.liveListeners.push(cb);
+      return () => {
+        repo.liveListeners = repo.liveListeners.filter((x) => x !== cb);
+      };
+    },
+    /** Tests: pretend the server sent a change (real time). */
+    pushLive: () => repo.liveListeners.forEach((cb) => cb()),
+    wpEmployees: [
+      { id: 'm', name: 'Maria Reyes', worker_type: 'inside', job_role: 'Sewer', active: true },
+      { id: 'j', name: 'Joel Lim', worker_type: 'outside', job_role: 'Trimmer/Folder', active: true },
+    ],
+    wpDays: [
+      { id: 'd1', employee_id: 'm', work_date: '2026-12-19', session_no: 1, status: 'awaiting',
+        time_in: '2026-12-19T00:05:00Z', time_out: '2026-12-19T09:00:00Z', request_id: 'q1',
+        saved_offline: true, auto_timed_out: false,
+        lines: [
+          { id: 'l1', style: 'Polo Straight', operation: 'Pocket', pieces: 30, rate: 1, original_pieces: 32 },
+          { id: 'l2', style: 'Polo Jack', operation: 'Hemming', pieces: 10, rate: null },
+        ] },
+      { id: 'd2', employee_id: 'j', work_date: '2026-12-18', session_no: 1, status: 'recorded',
+        time_in: '2026-12-18T01:00:00Z', time_out: '2026-12-18T16:00:00Z', request_id: null,
+        saved_offline: false, auto_timed_out: true,
+        zero_reason: 'Forgot to time out (auto time out at 12:00 AM)', lines: [] },
+      { id: 'd3', employee_id: 'm', work_date: '2026-12-15', session_no: 1, status: 'paid',
+        time_in: '2026-12-15T00:00:00Z', time_out: '2026-12-15T09:00:00Z', request_id: 'q2',
+        saved_offline: false, auto_timed_out: false,
+        lines: [{ id: 'l3', style: 'Polo Straight', operation: 'Collar Prep to Body', pieces: 10, rate: 6 }] },
+    ],
+    wpRequests: [
+      { id: 'q1', employee_id: 'm', requested_at: '2026-12-15T09:30:00Z', status: 'awaiting',
+        reviewer: 'Dina', total: 30, unpriced: 1, day_ids: ['d1'] },
+      { id: 'q2', employee_id: 'm', requested_at: '2026-12-15T10:00:00Z', status: 'paid',
+        reviewer: 'Dina', paid_at: '2026-12-16T02:00:00Z', method: 'gcash', note: 'ref 12',
+        paid_amount: 62, previous_amount: 60, adjusted_by: 'Dina', adjusted_at: '2026-12-17T02:00:00Z',
+        total: 62, unpriced: 0, day_ids: ['d3'] },
+    ],
+    workPay: async (from, to) => {
+      repo.calls.push(['workPay', from, to]);
+      if (from && to && to < from) throw new PortalException(PortalError.rangeInvalid);
+      return workPayFromJson({
+        today: '2026-12-20', from, to,
+        employees: repo.wpEmployees,
+        days: repo.wpDays.filter((d) => d.work_date >= from && d.work_date <= to || d.request_id),
+        requests: repo.wpRequests,
+        warnings: { offline_days: 1, forgot_time_out: 1, waiting_long: 1, rate_pending: 1 },
+      });
+    },
+    // Red counts (Ken's M4-10): per page, cleared by markSeen.
+    badgeCounts: { overview: 0, requests: 2, accounts: 1, catalog: 4, workpay: 3, audit: 5 },
+    badges: async () => ({ ...repo.badgeCounts }),
+    markSeen: async (page) => {
+      repo.calls.push(['markSeen', page]);
+      repo.badgeCounts[page] = 0;
+    },
+    overviewWarnings: async () =>
+      warningsFromJson({ offline_days: 1, forgot_time_out: 1, waiting_long: 1, rate_pending: 1,
+        from: '2026-12-14', to: '2026-12-20' }),
+    auditItems: [
+      { id: 'a1', at: '2026-12-19T03:00:00Z', kind: 'output', action: 'edited', actor: 'Dina',
+        actor_role: 'admin', subject: 'Maria Reyes', work_date: '2026-12-19',
+        old: { label: 'Polo Straight · Pocket', pieces: 32 }, new: { label: 'Polo Straight · Pocket', pieces: 30 }, changes: {} },
+      { id: 'a2', at: '2026-12-18T03:00:00Z', kind: 'price', table: 'operation_rates', action: 'insert',
+        actor: 'Ken Pitarde', actor_role: 'super_admin', subject: 'Polo Straight · Pocket',
+        changes: { rate: { old: null, new: 1.25 }, effective_from: { old: null, new: '2026-12-18' } } },
+      { id: 'a3', at: '2026-12-17T02:00:00Z', kind: 'payment', table: 'payment_requests', action: 'update',
+        actor: 'Dina', actor_role: 'admin', subject: 'Maria Reyes',
+        changes: { paid_amount: { old: 60, new: 62 }, previous_amount: { old: null, new: 60 } } },
+      { id: 'a4', at: '2026-12-16T02:00:00Z', kind: 'account', table: 'profiles', action: 'update',
+        actor: 'Ken Pitarde', actor_role: 'super_admin', subject: 'Joel Lim',
+        changes: { job_role_id: { old: 'r1', new: 'r2' }, sequence: { old: 1, new: 2 } } },
+      { id: 'a5', at: '2026-12-15T02:00:00Z', kind: 'catalog', table: 'operations', action: 'update',
+        actor: 'Ken Pitarde', actor_role: 'super_admin', subject: 'Polo Straight · Trim',
+        changes: { sequence: { old: 3, new: 4 } } },
+    ],
+    auditFeed: async (from, to) => {
+      repo.calls.push(['auditFeed', from, to]);
+      return auditFromJson({ from, to, items: repo.auditItems });
+    },
+    // ------------------------------------ Modules 5 and 6 (analytics, reports)
+    analyticsJson: {
+      today: '2026-12-20', from: '2026-12-14', to: '2026-12-20',
+      now: { pieces: 300, amount: 240, worker_days: 6, workers: 2, zero_days: 1, unpriced: 1 },
+      previous: { from: '2026-12-07', to: '2026-12-13', pieces: 250, amount: 200, worker_days: 4, workers: 2 },
+      series: ['14', '15', '16', '17', '18', '19', '20'].map((d, i) => ({
+        date: `2026-12-${d}`, pieces: 40 + i, amount: i === 6 ? 0 : 40 })),
+      employees: [
+        { id: 'm', name: 'Maria Reyes', job_role: 'Sewer', days: 4, zero_days: 0, pieces: 200, amount: 160,
+          unpriced: 0, per_day: 40, usual: 50, change_pct: -20, low: true },
+        { id: 'j', name: 'Joel Lim', job_role: 'Trimmer/Folder', days: 2, zero_days: 1, pieces: 100, amount: 80,
+          unpriced: 1, per_day: 40, usual: 38, change_pct: null, low: null },
+      ],
+      operations: [
+        { id: 'o1', style: 'Polo Straight', operation: 'Pocket', pieces: 200, amount: 200, workers: 1, unpriced: 0, previous: 150 },
+        { id: 'o3', style: 'Polo Straight', operation: 'Trim', pieces: 60, amount: 40, workers: 1, unpriced: 0, previous: 100, behind: true },
+        { id: 'o4', style: 'Polo Jack', operation: 'Hemming', pieces: 40, amount: 0, workers: 1, unpriced: 1, previous: 0 },
+      ],
+      forecast: { enough: true, weeks: 2, from: '2026-12-21', to: '2026-12-27', pieces: 260, amount: 210,
+        history: [{ from: '2026-11-30', pieces: 270, amount: 220 }, { from: '2026-12-07', pieces: 250, amount: 200 }] },
+      suggestions: [
+        { code: 'price_missing', style: 'Polo Jack', operation: 'Hemming', count: 1 },
+        { code: 'low_output', name: 'Maria Reyes', percent: 20, zero_days: 0 },
+        { code: 'operation_behind', style: 'Polo Straight', operation: 'Trim', pieces: 60, middle: 130 },
+      ],
+      unpaid_now: 90, paid: 62,
+      oversight: { auto_time_outs: 1, zero_days: 1, corrections: 3, requests_paid: 1, days_to_pay: 0.7, adjusted: 1 },
+    },
+    analytics: async (from, to) => {
+      repo.calls.push(['analytics', from, to]);
+      return analyticsFromJson({ ...repo.analyticsJson, from, to });
+    },
+    reportJson: {
+      made_at: '2026-12-20T01:00:00Z',
+      summary: { workers: 2, worker_days: 3, pieces: 140, amount: 70, unpriced: 1, paid: 62, payments: 1 },
+      employees: [{ name: 'Maria Reyes', job_role: 'Sewer', worker_type: 'inside', days: 2, pieces: 40, amount: 70, unpriced: 1, paid: 62 }],
+      operations: [
+        { style: 'Polo Straight', operation: 'Pocket', pieces: 30, amount: 30, workers: 1, unpriced: 0 },
+        { style: 'Polo Jack', operation: 'Hemming', pieces: 10, amount: 0, workers: 1, unpriced: 1 },
+      ],
+      lines: [
+        { date: '2026-12-19', employee: 'Maria Reyes', style: 'Polo Straight', operation: 'Pocket', pieces: 30, rate: 1, amount: 30, status: 'awaiting' },
+        { date: '2026-12-19', employee: 'Maria Reyes', style: 'Polo Jack', operation: 'Hemming', pieces: 10, rate: null, amount: null, status: 'awaiting' },
+      ],
+      days: [{ date: '2026-12-18', employee: 'Joel Peña', time_in: '2026-12-18T01:00:00Z', time_out: '2026-12-18T16:00:00Z',
+        status: 'recorded', auto_timed_out: true, zero_reason: 'Forgot to time out (auto time out at 12:00 AM)' }],
+      payments: [{ employee: 'Maria Reyes', requested_at: '2026-12-15T10:00:00Z', paid_at: '2026-12-16T02:00:00Z',
+        amount: 62, method: 'gcash', note: 'ref 12', reviewer: 'Dina', previous_amount: 60, adjusted_by: 'Dina' }],
+    },
+    report: async (from, to) => {
+      repo.calls.push(['report', from, to]);
+      return reportFromJson({ ...repo.reportJson, from, to });
+    },
+    archives: async () =>
+      archivesFromJson({ next_from: '2026-12-14', next_to: '2027-01-03', archives: [
+        { id: 'ar1', from: '2026-11-23', to: '2026-12-13', created_at: '2026-12-13T16:20:00Z',
+          summary: { pieces: 900, amount: 810.5, paid: 700 } }] }),
+    archive: async (id) => {
+      repo.calls.push(['archive', id]);
+      return reportFromJson({ ...repo.reportJson, from: '2026-11-23', to: '2026-12-13' });
     },
     ...overrides,
   };

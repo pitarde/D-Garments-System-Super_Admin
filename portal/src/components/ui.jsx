@@ -319,3 +319,46 @@ export function usePasswordOnce() {
     [open, showToast, t],
   );
 }
+
+// ------------------------------------------------------------ long lists
+
+/** How many rows a list shows before "See all" (Ken's M4-06 note). */
+export const PAGE_SIZE = 10;
+
+/**
+ * Ken's M4-06 note (2026-12-21): every list and table shows 10 rows, then a
+ * "See all (N)" button opens the full list in a scrollable box ("Show
+ * fewer" closes it). The list closes again when its filters change
+ * (`resetKey`). Use: `const more = useMore(rows, key)`, render `more.items`,
+ * add `more.scroll` to the list-host class and put `more.button` under it.
+ */
+export function useMore(rows, resetKey = '') {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [key, setKey] = useState(resetKey);
+  if (key !== resetKey) {
+    setKey(resetKey);
+    setOpen(false);
+  }
+  const extra = rows.length > PAGE_SIZE;
+  const expanded = open && extra;
+  return {
+    items: expanded ? rows : rows.slice(0, PAGE_SIZE),
+    scroll: expanded ? ' list-scroll' : '',
+    button: extra ? (
+      <div className="more-row">
+        <span className="small muted">
+          {expanded ? t('showingAll', { count: rows.length }) : t('showingSome', { shown: PAGE_SIZE, count: rows.length })}
+        </span>
+        <button
+          type="button"
+          className="btn btn-outline btn-small"
+          aria-expanded={expanded}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {expanded ? t('showFewer') : t('seeAllCount', { count: rows.length })}
+        </button>
+      </div>
+    ) : null,
+  };
+}

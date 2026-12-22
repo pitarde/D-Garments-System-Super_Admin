@@ -12,6 +12,7 @@ import {
   TextField,
   useConfirm,
   useDialogs,
+  useMore,
 } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 import { Metrics, PageHead } from './Shell.jsx';
@@ -43,6 +44,18 @@ export function CatalogPage({ version, onChanged }) {
   const catalog = data.data;
   const opened = catalog?.styles.find((s) => s.id === styleId);
 
+  const styles = catalog?.styles ?? [];
+  const inUse = styles.filter((s) => s.active);
+  const all = catalogCounts(inUse.flatMap((s) => s.operations));
+  const q = query.trim().toLowerCase();
+  const shown = styles.filter((s) => {
+    if (status === 'active' && !s.active) return false;
+    if (status === 'off' && s.active) return false;
+    if (!q) return true;
+    return s.name.toLowerCase().includes(q) || s.operations.some((o) => o.name.toLowerCase().includes(q));
+  });
+  const more = useMore(shown, `${q}|${status}`);
+
   if (opened) {
     return (
       <StyleView
@@ -54,16 +67,6 @@ export function CatalogPage({ version, onChanged }) {
     );
   }
 
-  const styles = catalog?.styles ?? [];
-  const inUse = styles.filter((s) => s.active);
-  const all = catalogCounts(inUse.flatMap((s) => s.operations));
-  const q = query.trim().toLowerCase();
-  const shown = styles.filter((s) => {
-    if (status === 'active' && !s.active) return false;
-    if (status === 'off' && s.active) return false;
-    if (!q) return true;
-    return s.name.toLowerCase().includes(q) || s.operations.some((o) => o.name.toLowerCase().includes(q));
-  });
   const n = (v) => (data.loading && !catalog ? '…' : String(v));
 
   const addStyle = () =>
@@ -133,7 +136,8 @@ export function CatalogPage({ version, onChanged }) {
       ) : shown.length === 0 ? (
         <div className="empty-card">{styles.length === 0 ? t('noStylesYet') : t('noStylesMatch')}</div>
       ) : (
-        <div className="list-host">
+        <>
+        <div className={`list-host${more.scroll}`}>
           <table className="table list-table">
             <thead>
               <tr>
@@ -148,7 +152,7 @@ export function CatalogPage({ version, onChanged }) {
               </tr>
             </thead>
             <tbody>
-              {shown.map((s) => {
+              {more.items.map((s) => {
                 const c = catalogCounts(s.operations);
                 return (
                   <tr key={s.id}>
@@ -183,7 +187,7 @@ export function CatalogPage({ version, onChanged }) {
             </tbody>
           </table>
           <div className="list-cards">
-            {shown.map((s) => {
+            {more.items.map((s) => {
               const c = catalogCounts(s.operations);
               return (
                 <button type="button" className="card list-card" key={s.id} onClick={() => setStyleId(s.id)}>
@@ -201,6 +205,8 @@ export function CatalogPage({ version, onChanged }) {
             })}
           </div>
         </div>
+        {more.button}
+        </>
       )}
       <p className="small muted">{t('ratePendingNote')}</p>
     </div>
@@ -255,6 +261,7 @@ function StyleView({ style, catalog, onBack, onChanged }) {
   const roleName = Object.fromEntries(catalog.jobRoles.map((r) => [r.id, r.name]));
   // Listed A–Z (Ken, M3-17 note); the server sends them A–Z too.
   const ops = style.operations;
+  const opsMore = useMore(ops, style.id);
 
   const dialog = (render) =>
     open((close) =>
@@ -355,7 +362,8 @@ function StyleView({ style, catalog, onBack, onChanged }) {
       {ops.length === 0 ? (
         <div className="empty-card">{t('noOperationsYet')}</div>
       ) : (
-        <div className="list-host">
+        <>
+        <div className={`list-host${opsMore.scroll}`}>
           <table className="table list-table">
             <thead>
               <tr>
@@ -370,7 +378,7 @@ function StyleView({ style, catalog, onBack, onChanged }) {
               </tr>
             </thead>
             <tbody>
-              {ops.map((op) => (
+              {opsMore.items.map((op) => (
                 <tr key={op.id} className={op.active ? undefined : 'row-off'}>
                   <td>
                     <b>{op.name}</b>
@@ -387,7 +395,7 @@ function StyleView({ style, catalog, onBack, onChanged }) {
             </tbody>
           </table>
           <div className="list-cards">
-            {ops.map((op) => (
+            {opsMore.items.map((op) => (
               <div className={`card list-card op-card${op.active ? '' : ' row-off'}`} key={op.id}>
                 <span className="card-top">
                   <b>{op.name}</b>
@@ -412,6 +420,8 @@ function StyleView({ style, catalog, onBack, onChanged }) {
             ))}
           </div>
         </div>
+        {opsMore.button}
+        </>
       )}
       <p className="small muted">{t('allAroundNote')}</p>
     </div>

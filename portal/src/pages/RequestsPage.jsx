@@ -13,6 +13,7 @@ import {
   useConfirm,
   useDialogs,
   usePasswordOnce,
+  useMore,
 } from '../components/ui.jsx';
 import { PageHead } from './Shell.jsx';
 
@@ -32,6 +33,7 @@ export function RequestsPage({ version, onChanged }) {
   const shown = (declinedTab ? declined : pending).filter(
     (r) => !q || r.fullName.toLowerCase().includes(q) || r.email.includes(q),
   );
+  const more = useMore(shown, `${declinedTab}|${q}`);
   const date = new Intl.DateTimeFormat(lang === 'fil' ? 'fil-PH' : 'en-PH', { dateStyle: 'medium' });
   const work = (r) =>
     `${r.workerType === WorkerType.inside ? t('workerInside') : t('workerOutside')} · ${r.jobRoleName}`;
@@ -107,7 +109,8 @@ export function RequestsPage({ version, onChanged }) {
           {q ? t('noMatches') : declinedTab ? t('noDeclinedRequests') : t('noPendingRequests')}
         </div>
       ) : (
-        <div className="list-host">
+        <>
+        <div className={`list-host${more.scroll}`}>
           {/* Wide content: a table. Narrower: cards (two, then one per line). */}
           <table className="table list-table">
             <thead>
@@ -123,7 +126,7 @@ export function RequestsPage({ version, onChanged }) {
               </tr>
             </thead>
             <tbody>
-              {shown.map((r) => (
+              {more.items.map((r) => (
                 <tr key={r.id}>
                   <td>
                     <span className="name-cell">
@@ -145,7 +148,7 @@ export function RequestsPage({ version, onChanged }) {
             </tbody>
           </table>
           <div className="list-cards">
-            {shown.map((r) => (
+            {more.items.map((r) => (
               <button type="button" className="card list-card" key={r.id} onClick={() => review(r)}>
                 <span className="name-cell">
                   <Initials name={r.fullName} />
@@ -160,6 +163,8 @@ export function RequestsPage({ version, onChanged }) {
             ))}
           </div>
         </div>
+        {more.button}
+        </>
       )}
     </div>
   );

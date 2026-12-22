@@ -8,6 +8,23 @@ import {
   passwordResultFrom,
   catalogFromJson,
 } from './models.js';
+import { auditFromJson, warningsFromJson, workPayFromJson } from './oversight.js';
+import { analyticsFromJson, archivesFromJson, reportFromJson } from './insights.js';
+
+/** Tables whose changes the portal shows live (Ken, Module 4: real time). */
+export const liveTables = [
+  'profiles',
+  'registration_requests',
+  'work_days',
+  'output_lines',
+  'output_changes',
+  'payment_requests',
+  'garments',
+  'operations',
+  'operation_rates',
+  'job_role_operations',
+  'seen_marks', // the counts follow on every device of the Super Admin
+];
 
 /**
  * Turns Supabase / network errors into errors the screens can explain.
@@ -34,6 +51,7 @@ export function mapPortalError(e) {
   if (text.includes('PRICE_DATE_PAST')) return new PortalException(PortalError.priceDatePast);
   if (text.includes('PRICE_LOCKED')) return new PortalException(PortalError.priceLocked);
   if (text.includes('NOT_SUPER_ADMIN')) return new PortalException(PortalError.notSuperAdmin);
+  if (text.includes('RANGE_INVALID')) return new PortalException(PortalError.rangeInvalid);
   if (text.includes('ALREADY_REGISTERED')) return new PortalException(PortalError.alreadyRegistered);
   if (text.includes('23505') || e?.code === '23505') return new PortalException(PortalError.duplicate);
   return new PortalException(PortalError.generic, text);
@@ -244,5 +262,59 @@ export function createSupabaseRepository(db) {
 
     cancelPrice: (rateId) =>
       run(async () => check(await db.rpc('sa_cancel_price', { p_rate_id: rateId }))),
+
+    // ------------------------------------------------ Module 4: oversight
+    // Read only (BR-9). Dates are "YYYY-MM-DD" in Manila.
+    workPay: (from, to) =>
+      run(async () =>
+        workPayFromJson(check(await db.rpc('work_pay_snapshot', { p_from: from, p_to: to }))),
+      ),
+
+    auditFeed: (from, to) =>
+      run(async () =>
+        auditFromJson(check(await db.rpc('audit_feed', { p_from: from, p_to: to, p_limit: 1000 }))),
+      ),
+
+    /** Ken's M4-10 red counts: { page: new things since it was last opened }. */
+    badges: () =>
+      run(async () => {
+        const j = check(await db.rpc('my_badges')) ?? {};
+        return Object.fromEntries(Object.entries(j).map(([k, v]) => [k, Number(v) || 0]));
+      }),
+
+    /** The page was opened: its count goes back to 0. */
+    markSeen: (page) => run(async () => check(await db.rpc('mark_seen', { p_page: page }))),
+
+    overviewWarnings: () =>
+      run(async () => warningsFromJson(check(await db.rpc('overview_warnings')))),
+
+    // ------------------------------------- Modules 5 and 6: analytics, reports
+    analytics: (from, to) =>
+      run(async () => analyticsFromJson(check(await db.rpc('analytics_snapshot', { p_from: from, p_to: to })))),
+
+    report: (from, to) =>
+      run(async () => reportFromJson(check(await db.rpc('report_snapshot', { p_from: from, p_to: to })))),
+
+    /** The automatic 3-weekly archives (newest first) and the next dates. */
+    archives: () => run(async () => archivesFromJson(check(await db.rpc('archive_list')))),
+
+    /** One archive's full report, as it was saved. */
+    archive: (id) => run(async () => reportFromJson(check(await db.rpc('archive_get', { p_id: id })))),
+
+    /**
+     * Calls onChange whenever something the portal shows changes on the
+     * server (real time; Supabase checks the Super Admin may read it).
+     * Returns a function that stops listening.
+     */
+    listen(onChange) {
+      const channel = db.channel('portal-live');
+      for (const table of liveTables) {
+        channel.on('postgres_changes', { event: '*', schema: 'public', table }, () => onChange());
+      }
+      channel.subscribe();
+      return () => {
+        db.removeChannel(channel);
+      };
+    },
   };
 }

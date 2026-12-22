@@ -25,6 +25,7 @@ import {
   useConfirm,
   useDialogs,
   usePasswordOnce,
+  useMore,
 } from '../components/ui.jsx';
 import { Metrics, PageHead } from './Shell.jsx';
 import { Icon } from '../components/icons.jsx';
@@ -53,6 +54,7 @@ export function AccountsPage({ version, onChanged }) {
     if (status === 'flagged') return isFlagged(a, now);
     return true;
   });
+  const more = useMore(shown, `${q}|${role}|${worker}|${status}`);
   const n = (v) => (data.loading && !data.data ? '…' : String(v));
 
   const roleLabel = (r) =>
@@ -172,7 +174,8 @@ export function AccountsPage({ version, onChanged }) {
       ) : shown.length === 0 ? (
         <div className="empty-card">{t('noAccounts')}</div>
       ) : (
-        <div className="list-host">
+        <>
+        <div className={`list-host${more.scroll}`}>
           <table className="table list-table">
             <thead>
               <tr>
@@ -187,7 +190,7 @@ export function AccountsPage({ version, onChanged }) {
               </tr>
             </thead>
             <tbody>
-              {shown.map((a) => (
+              {more.items.map((a) => (
                 <tr key={a.id}>
                   <td>
                     <span className="name-cell">
@@ -214,7 +217,7 @@ export function AccountsPage({ version, onChanged }) {
             </tbody>
           </table>
           <div className="list-cards">
-            {shown.map((a) => (
+            {more.items.map((a) => (
               <button
                 type="button"
                 className="card list-card"
@@ -236,6 +239,8 @@ export function AccountsPage({ version, onChanged }) {
             ))}
           </div>
         </div>
+        {more.button}
+        </>
       )}
       <p className="small muted">{t('flagNote')}</p>
     </div>
