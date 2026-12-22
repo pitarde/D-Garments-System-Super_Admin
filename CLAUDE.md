@@ -34,6 +34,7 @@ Every new or changed page, card or dialog of the portal must pass this check bef
 - **Report after each page change:** which points were checked, which widths were considered, and whether it was seen in a browser (say "not opened in a browser" when it wasn't).
 
 ## Project rules
+- **SECURITY – account data separation (Ken, M4-09, 2026-12-21, "save this always"):** one person's data must never show to another account on the same phone or browser (in the app: providers watch `signedInUserIdProvider`). The portal has one Super Admin today; if more portal users come, apply the same rule.
 - **Text box limits (Ken, 2026-12-17):** every text box uses `FieldLimits` (React: `portal/src/lib/models.js` + `TextField` in `portal/src/components/ui.jsx`): name 60, email 50, mobile 20, GCash 20, address 200, password 64, code 10, reason 200, search 60 – at or below the database limits. The counter shows only from 80% of the limit. New text boxes must do the same.
 - Three separate folders/repos: `D-Garments-System-Documentation` = documentation only; `D-Garments-System-Application` = Android app (Employees + Admin; GitHub pitarde/D-Garments-System-Application); this folder = Super Admin web portal (hosted on Netlify free plan; GitHub pitarde/D-Garments-System-Super_Admin).
 - The Super Admin monitors and configures only: no approving, entering output or paying (BR-9). Signs in with a strong password, not a PIN.

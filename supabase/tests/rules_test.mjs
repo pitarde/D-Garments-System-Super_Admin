@@ -29,6 +29,12 @@ for (const f of readdirSync(join(dir, 'migrations')).sort()) {
   try { await db.exec(readFileSync(join(dir, 'migrations', f), 'utf8')); console.log(`applied ${f}`); }
   catch (e) { console.log(`ERROR in ${f}: ${e.message}`); process.exit(1); }
 }
+// A fixed clock for the time rules (Ken 2026-12-21: Time in from 5:00 AM):
+// today 10:00 AM in Manila, so the test passes at any real time of day.
+// public.test_clock only exists here, never in the live database.
+const CLOCK = (await db.query(`select ((now() at time zone 'Asia/Manila')::date + time '10:00') at time zone 'Asia/Manila' as at`)).rows[0].at;
+await db.exec(`create table public.test_clock (at timestamptz); insert into public.test_clock values ('${new Date(CLOCK).toISOString()}');`);
+const clockMs = new Date(CLOCK).getTime();
 // Re-running the seed must be harmless.
 await db.exec(readFileSync(join(dir, 'migrations', '20261216000004_seed_catalog.sql'), 'utf8'));
 
@@ -215,7 +221,7 @@ ok("Deleting the employee's line keeps it as removed; payment follows (0)", r.ro
 await db.exec(`update public.profiles set allow_time_in_again = true where id = '${ID.maria}'`);
 r = await as('maria', `select public.time_out($1, null)`, [mday]);
 const offId = uuid(60);
-const twoHoursAgo = new Date(Date.now() - 2 * 3600e3).toISOString();
+const twoHoursAgo = new Date(clockMs - 2 * 3600e3).toISOString();
 r = await as('maria', `select public.time_in($1, $2, true) id`, [offId, twoHoursAgo]);
 ok('Offline Time in keeps the phone\'s day id', val(r, 'id') === offId, r.error);
 r = await db.query(`select time_in, saved_offline from public.work_days where id = $1`, [offId]);
@@ -223,8 +229,8 @@ ok("...the phone's time and the Saved offline mark", Math.abs(new Date(r.rows[0]
 r = await as('maria', `select public.time_in($1, $2, true) id`, [offId, twoHoursAgo]);
 ok('Sending the same offline Time in again adds nothing', val(r, 'id') === offId && (await db.query(`select count(*)::int n from public.work_days where employee_id = $1`, [ID.maria])).rows[0].n === 2, r.error);
 r = await as('maria', `select public.save_line($1, $2, $3, 7)`, [uuid(61), offId, trim]);
-r = await as('maria', `select public.time_out($1, null, $2, true)`, [offId, new Date(Date.now() + 3600e3).toISOString()]);
-r = await db.query(`select time_out <= now() + interval '1 minute' ok from public.work_days where id = $1`, [offId]);
+r = await as('maria', `select public.time_out($1, null, $2, true)`, [offId, new Date(clockMs + 3600e3).toISOString()]);
+r = await db.query(`select time_out <= public.app_now() + interval '1 minute' ok from public.work_days where id = $1`, [offId]);
 ok('A time in the future is not believed (server time used)', r.rows[0].ok === true);
 
 // Accounts and audit.
@@ -463,6 +469,236 @@ ok('...and its operations can no longer be recorded', r.rows[0].ok === false);
 r = await as('ken', `select public.sa_set_style_active($1, true)`, [blouse]);
 r = await db.query(`select public.role_has_operation($1, $2) ok`, [ID.juan, collar]);
 ok('Switching the style on again brings it back', r.rows[0].ok === true);
+
+
+// =========================== Module 4: oversight + time rules (Ken, 2026-12-21) ===========================
+ID.pedro = '00000000-0000-0000-0000-0000000000f0';
+await db.exec(`insert into auth.users values ('${ID.pedro}','pedro@gmail.com');
+  insert into public.profiles (id, username, full_name, role, worker_type, job_role_id, email)
+    select '${ID.pedro}', 'Pedro Santos', 'Pedro Santos', 'employee', 'outside', id, 'pedro@gmail.com' from public.job_roles where name = 'Sewer';`);
+const setClock = async (hhmm) => db.exec(`update public.test_clock set at = (public.manila_today() + time '${hhmm}') at time zone 'Asia/Manila'`);
+const pocket = await op('Pocket');
+
+await setClock('04:30');
+r = await as('pedro', `select public.time_in() id`);
+ok('Time in before 5:00 AM is refused (everyone, outside too)', r.error?.includes('TIME_IN_TOO_EARLY'), r.error?.slice(0, 50));
+await setClock('05:00');
+r = await as('pedro', `select public.time_in() id`);
+const pedroToday = val(r, 'id');
+ok('Time in at 5:00 AM works', !!pedroToday, r.error);
+await setClock('10:00');
+
+// Forgotten days: yesterday (no output) and 2 days ago (with a line).
+const yest = await dayOff(-1), twoAgo = await dayOff(-2);
+await db.exec(`insert into public.work_days (id, employee_id, work_date, status, time_in) values
+    ('${uuid(200)}', '${ID.pedro}', '${yest}', 'recording', ('${yest}'::date + time '08:00') at time zone 'Asia/Manila'),
+    ('${uuid(201)}', '${ID.pedro}', '${twoAgo}', 'recording', ('${twoAgo}'::date + time '08:00') at time zone 'Asia/Manila');
+  insert into public.output_lines (id, work_day_id, operation_id, pieces) values ('${uuid(202)}', '${uuid(201)}', '${pocket}', 5);`);
+r = await db.query(`select public.close_forgotten_days() n`);
+ok('Forgotten days are timed out automatically', Number(r.rows[0].n) === 2, JSON.stringify(r.rows));
+r = await db.query(`select id, status, auto_timed_out, zero_reason,
+    time_out = ((work_date + 1)::timestamp at time zone 'Asia/Manila') midnight from public.work_days where id in ($1, $2) order by work_date desc`, [uuid(200), uuid(201)]);
+ok('...at 12:00 AM, marked "auto time out"', r.rows.every((d) => d.status === 'recorded' && d.auto_timed_out && d.midnight), JSON.stringify(r.rows));
+ok('...a day without output gets the auto reason; a day with output does not',
+  r.rows[0].zero_reason === 'Forgot to time out (auto time out at 12:00 AM)' && r.rows[1].zero_reason === null, JSON.stringify(r.rows.map((d) => d.zero_reason)));
+r = await db.query(`select public.close_forgotten_days() n`);
+ok('Running it again changes nothing', Number(r.rows[0].n) === 0);
+r = await db.query(`select status from public.work_days where id = $1`, [pedroToday]);
+ok("Today's open day is not touched", r.rows[0].status === 'recording');
+
+r = await as('pedro', `select public.save_line($1, $2, $3, 3)`, [uuid(203), uuid(200), pocket]);
+r = await db.query(`select zero_reason from public.work_days where id = $1`, [uuid(200)]);
+ok('A line saved offline still reaches an auto-timed-out day (reason cleared)', r.rows[0]?.zero_reason === null, r.error ?? JSON.stringify(r.rows));
+const lateOut = await db.query(`select (($1::date + time '22:00') at time zone 'Asia/Manila') at`, [twoAgo]);
+r = await as('pedro', `select public.time_out($1, null, $2, true)`, [uuid(201), lateOut.rows[0].at]);
+r = await db.query(`select auto_timed_out, time_out = $2::timestamptz same, saved_offline from public.work_days where id = $1`, [uuid(201), lateOut.rows[0].at]);
+ok("The phone's own Time out (before midnight, sent late) replaces the auto one", r.rows[0].auto_timed_out === false && r.rows[0].same && r.rows[0].saved_offline, JSON.stringify(r.rows[0]));
+
+r = await as('ken', `select public.work_pay_snapshot($1::date, $2::date) s`, [twoAgo, today]);
+const wp = val(r, 's');
+ok('Portal Work & pay: days, requests, employees and warnings', wp?.days?.some((d) => d.id === uuid(200) && d.auto_timed_out) && Array.isArray(wp?.requests) && wp?.employees?.some((e) => e.name === 'Pedro Santos') && wp?.warnings?.forgot_time_out >= 1 && wp?.warnings?.offline_days >= 1, r.error ?? JSON.stringify(wp?.warnings));
+ok('Work & pay requests carry their total and days', wp?.requests?.every((q) => 'total' in q && Array.isArray(q.day_ids)), JSON.stringify(wp?.requests?.[0])?.slice(0, 120));
+r = await as('ken', `select public.work_pay_snapshot($1::date, $2::date) s`, [today, twoAgo]);
+ok('A date range that ends before it starts is refused', r.error?.includes('RANGE_INVALID'), r.error?.slice(0, 50));
+r = await as('dina', `select public.work_pay_snapshot(null, null) s`);
+ok('Only the Super Admin opens Work & pay', r.error?.includes('NOT_SUPER_ADMIN'), r.error?.slice(0, 50));
+r = await as('juan', `select public.overview_warnings() w`);
+ok('Employees cannot read the warnings', r.error?.includes('NOT_SUPER_ADMIN'), r.error?.slice(0, 50));
+r = await as('ken', `select public.overview_warnings() w`);
+ok('Overview warnings for this week', ['offline_days', 'forgot_time_out', 'waiting_long', 'rate_pending'].every((k) => k in (val(r, 'w') ?? {})), r.error ?? JSON.stringify(val(r, 'w')));
+
+r = await as('juan', `select public.touch_last_seen()`);
+r = await as('ken', `select public.audit_feed(null, null, 500) f`);
+const items = val(r, 'f')?.items ?? [];
+const kinds = new Set(items.map((x) => x.kind));
+ok('Audit trail: Dina\'s output changes, payments, accounts, catalog and prices', ['output', 'payment', 'account', 'catalog', 'price'].every((k) => kinds.has(k)), r.error ?? JSON.stringify([...kinds]));
+ok('...newest first', items.every((x, i) => i === 0 || items[i - 1].at >= x.at));
+ok('..."last seen" updates are left out', !items.some((x) => x.kind === 'account' && Object.keys(x.changes).every((k) => k === 'last_seen_at')));
+ok('...only the changed fields are listed', items.filter((x) => x.action === 'update').every((x) => Object.keys(x.changes).length > 0));
+ok('...the employee\'s own recording is not in it', !items.some((x) => ['work_days', 'output_lines'].includes(x.table)));
+r = await as('dina', `select public.audit_feed(null, null, 10) f`);
+ok('Only the Super Admin opens the Audit trail', r.error?.includes('NOT_SUPER_ADMIN'), r.error?.slice(0, 50));
+r = await as('juan', `select public.close_forgotten_days()`);
+ok('Apps cannot run the auto time out themselves', !!r.error);
+
+
+// =========================== Notification counts (Ken's M4-10, 2026-12-21) ===========================
+r = await as('ken', `select public.my_badges() b`);
+let b = val(r, 'b');
+ok('Super Admin counts: Overview, Sign-up requests, Accounts, Work & pay (first time: 0)', ['overview', 'requests', 'accounts', 'workpay'].every((k) => b?.[k] === 0), r.error ?? JSON.stringify(b));
+ok('No count for Catalog and Audit trail (Ken, 2026-12-22)', b && !('catalog' in b) && !('audit' in b), JSON.stringify(b));
+r = await as('dina', `select public.my_badges() b`);
+ok('Admin has counts for her tabs', ['home', 'requests', 'employees', 'profile'].every((k) => k in (val(r, 'b') ?? {})), JSON.stringify(val(r, 'b')));
+r = await as('juan', `select public.my_badges() b`);
+ok('Employee has counts for his tabs', ['record', 'output', 'history', 'profile'].every((k) => k in (val(r, 'b') ?? {})), JSON.stringify(val(r, 'b')));
+// Something happens after the marks were set …
+await db.exec(`update public.seen_marks set seen_at = now() - interval '1 hour'`);
+await db.exec(`insert into public.registration_requests (full_name, email, mobile_no, address, worker_type, job_role_id)
+  select 'Lito Ramos', 'lito@gmail.com', '0917 111 2222', 'Somewhere 1', 'inside', id from public.job_roles where name = 'Sewer'`);
+r = await as('dina', `update public.profiles set mobile_no = '0917 999 0000' where id = $1`, [ID.dina]);
+r = await as('ken', `update public.profiles set address = 'New place 5' where id = $1 returning id`, [ID.juan]);
+r = await as('ken', `select public.my_badges() b`);
+b = val(r, 'b');
+ok('A new sign-up request counts on Sign-up requests', b?.requests >= 1, JSON.stringify(b));
+r = await as('juan', `select public.my_badges() b`);
+ok("The Super Admin's change to an employee counts on that employee's Profile", val(r, 'b')?.profile >= 1, JSON.stringify(val(r, 'b')));
+r = await as('maria', `select public.my_badges() b`);
+ok("Maria's Profile count stays 0 (Juan's change is not hers)", val(r, 'b')?.profile === 0, JSON.stringify(val(r, 'b')));
+r = await as('ken', `select public.mark_seen('requests')`);
+r = await as('ken', `select public.my_badges() b`);
+ok('Opening the page clears its count', val(r, 'b')?.requests === 0, JSON.stringify(val(r, 'b')));
+r = await as('ken', `select public.mark_seen('home')`);
+ok("A page of another role can't be marked", r.error?.includes('PAGE_UNKNOWN'), r.error?.slice(0, 50));
+r = await as('juan', `select * from public.seen_marks`);
+ok('Each person sees only their own marks', r.rows?.every((x) => x.user_id === ID.juan) && r.rows.length > 0, JSON.stringify(r.rows?.length));
+r = await as('juan', `insert into public.seen_marks (user_id, page) values ($1, 'record')`, [ID.maria]);
+ok("Nobody can write someone else's marks", !!r.error);
+r = await as(null, `select public.my_badges() b`);
+ok('Signed-out users get nothing', !!r.error || JSON.stringify(val(r, 'b')) === '{}', r.error?.slice(0, 40));
+
+// --- Ken's count rules (2026-12-22) ---
+const badge = async (who, page) => val(await as(who, `select public.my_badges() b`), 'b')?.[page];
+const seenAgo = () => db.exec(`update public.seen_marks set seen_at = clock_timestamp()`);
+await seenAgo();
+r = await as('dina', `select public.admin_allow_time_in_again($1)`, [ID.juan]);
+ok('Dina\'s "Allow time in again" does not count on Profile', !r.error && (await badge('juan', 'profile')) === 0, r.error);
+r = await as('juan', `select public.update_my_profile('+63 917 555 1111', 'My own place 9', 'cash', '', 'en')`);
+ok("The person's own change does not count on Profile", !r.error && (await badge('juan', 'profile')) === 0, r.error);
+await db.exec(`update public.profiles set must_change_password = not must_change_password where id = '${ID.juan}'`);
+ok('A system update does not count on Profile', (await badge('juan', 'profile')) === 0);
+ok('Changing an account does not count on Accounts', (await badge('ken', 'accounts')) === 0);
+r = await as('ken', `update public.profiles set address = 'Changed by Ken 1' where id = any($1::uuid[]) returning id`, [[ID.juan, ID.dina]]);
+ok("The Super Admin's change counts on Profile (employee and Dina)", (await badge('juan', 'profile')) === 1 && (await badge('dina', 'profile')) === 1, r.error);
+ok("...but not on Accounts", (await badge('ken', 'accounts')) === 0);
+await db.exec(`insert into auth.users values ('00000000-0000-0000-0000-0000000000f7','newone@gmail.com');`);
+await db.exec(`select set_config('request.jwt.claim.sub', '${ID.ken}', false);
+  insert into public.profiles (id, username, full_name, role, worker_type, job_role_id, email)
+    select '00000000-0000-0000-0000-0000000000f7', 'New One', 'New One', 'employee', 'inside', id, 'newone@gmail.com' from public.job_roles where name = 'Sewer';
+  select set_config('request.jwt.claim.sub', '', false);`);
+ok('A NEW account counts on Accounts, also when Ken made it', (await badge('ken', 'accounts')) === 1);
+r = await as('ken', `select public.mark_seen('accounts')`);
+ok('...and opening Accounts clears it', !r.error && (await badge('ken', 'accounts')) === 0, r.error);
+
+// =========================== Modules 5 + 6: analytics, reports, archive (2026-12-22) ===========================
+// Fixed history in 2025 (Mondays), far from the days used above. Juan earns
+// 100 a day for 4 weeks, then 80 (exactly 20% less = low); Maria stays the same.
+await db.exec(`set session_replication_role = replica;`);
+const pocketOp = await op('Pocket');
+await db.query(`insert into public.operation_rates (operation_id, rate, effective_from) values ($1, 1, '2025-01-01'), ($2, 1, '2025-01-01')`, [pocketOp, trim]);
+const addDay = async (who, date, opId, pieces, extra = '') => {
+  const id = (await db.query(`insert into public.work_days (employee_id, work_date, status, time_in, time_out, auto_timed_out)
+    values ($1, $2::date, 'recorded', $2::date + time '08:00', $2::date + time '17:00', ${extra === 'auto'}) returning id`, [ID[who], date])).rows[0].id;
+  if (pieces) await db.query(`insert into public.output_lines (id, work_day_id, operation_id, pieces) values (gen_random_uuid(), $1, $2, $3)`, [id, opId, pieces]);
+  return id;
+};
+const iso = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+for (let w = 0; w < 4; w++) for (let i = 0; i < 3; i++) {
+  await addDay('juan', iso('2025-03-03', w * 7 + i), pocketOp, 100);
+  await addDay('maria', iso('2025-03-03', w * 7 + i), trim, 50);
+}
+await addDay('juan', '2025-03-31', pocketOp, 80);
+await addDay('juan', '2025-04-01', pocketOp, 80);
+await addDay('maria', '2025-03-31', trim, 41);
+await db.exec(`set session_replication_role = origin;`);
+const near = (a, b) => Math.abs(Number(a) - b) < 0.001;
+
+r = await as('dina', `select public.analytics_snapshot('2025-03-31', '2025-04-06') a`);
+let an = val(r, 'a');
+ok('Analytics: Dina sees the totals of the period', near(an?.now?.amount, 201) && an?.now?.pieces === 201 && an?.now?.worker_days === 3, r.error ?? JSON.stringify(an?.now));
+ok('...compared with the 7 days before', near(an?.previous?.amount, 450) && an?.previous?.from === '2025-03-24', JSON.stringify(an?.previous));
+ok('...one row for every day of the period', an?.series?.length === 7 && near(an.series[0].amount, 121));
+const pj = an?.employees?.find((e) => e.id === ID.juan), pm = an?.employees?.find((e) => e.id === ID.maria);
+ok('Low output: exactly 20% below own usual is low', pj?.low === true && near(pj.usual, 100) && near(pj.per_day, 80) && pj.change_pct === -20, JSON.stringify(pj));
+ok('...18% below is not low', pm?.low === false, JSON.stringify(pm));
+ok('...and it becomes a suggestion', an?.suggestions?.some((x) => x.code === 'low_output' && x.name === 'Juan Dela Cruz' && x.percent === 20), JSON.stringify(an?.suggestions));
+ok("Ken's oversight numbers are not sent to Dina", an && !('oversight' in an));
+r = await as('dina', `select public.analytics_snapshot('2025-03-03', '2025-03-09') a`);
+ok('No usual yet (first week): nobody is judged', val(r, 'a')?.employees?.every((e) => e.low === null) && val(r, 'a').employees.length === 2, r.error);
+r = await as('ken', `select public.analytics_snapshot('2025-03-31', '2025-04-06') a`);
+ok('The Super Admin also gets the oversight numbers', val(r, 'a')?.oversight && near(val(r, 'a').oversight.auto_time_outs, 0), r.error);
+for (const who of ['juan', null]) for (const f of [`analytics_snapshot('2025-03-03', '2025-03-09')`, `report_snapshot('2025-03-03', '2025-03-09')`, `archive_list()`]) {
+  r = await as(who, `select public.${f} a`);
+  ok(`${who ? 'An employee' : 'A signed-out user'} cannot open ${f.split('(')[0]}`, !!r.error, r.error?.slice(0, 40));
+}
+r = await as('ken', `select public.analytics_snapshot('2025-04-06', '2025-03-31') a`);
+ok('Dates the wrong way round are refused', r.error?.includes('RANGE_INVALID'), r.error);
+// A missing price, a zero day, forgotten time outs and an operation that is behind.
+await db.exec(`set session_replication_role = replica;`);
+await db.query(`delete from public.operation_rates where operation_id = $1`, [await op('Hemming')]);
+await addDay('juan', '2025-04-02', await op('Hemming'), 10);
+await addDay('maria', '2025-04-02', null, 0, 'auto');
+await addDay('maria', '2025-04-03', await op('Marking'), 200, 'auto');
+await db.exec(`set session_replication_role = origin;`);
+r = await as('ken', `select public.analytics_snapshot('2025-03-31', '2025-04-06') a`);
+an = val(r, 'a');
+const codes = new Set(an?.suggestions?.map((x) => x.code));
+ok('Suggestions: missing price, behind operation, forgotten time outs', ['price_missing', 'operation_behind', 'forgot_time_out'].every((c) => codes.has(c)), r.error ?? JSON.stringify([...codes]));
+ok('An employee with a missing price is not called low', an?.employees?.find((e) => e.id === ID.juan)?.low === null);
+ok('Oversight counts auto time outs and zero-output days', an?.oversight?.auto_time_outs === 2 && an?.oversight?.zero_days === 1, JSON.stringify(an?.oversight));
+
+// Prediction: last 4 full weeks before THIS week.
+r = await db.query(`select public.manila_today()::text t, (public.manila_today() - (extract(isodow from public.manila_today())::int - 1))::text m`);
+const { m: monday } = r.rows[0];
+await db.exec(`create temp table keep_days as select id, work_date from public.work_days`);
+r = await as('dina', `select public.analytics_snapshot($1, $1::date + 6) a`, [monday]);
+const before = val(r, 'a')?.forecast;
+ok('Prediction: average of 4 full weeks', before?.enough === true && before.weeks === 4 && before.history?.length === 4 && before.from === iso(monday, 7), r.error ?? JSON.stringify(before));
+ok('...the average matches the weeks shown', near(before?.amount, Math.round(before.history.reduce((s, w) => s + Number(w.amount), 0) / 4 * 100) / 100), JSON.stringify(before));
+await db.exec(`begin; set local session_replication_role = replica; delete from public.output_lines l using public.work_days d where d.id = l.work_day_id and d.work_date < '${iso(monday, -9)}'; delete from public.work_days where work_date < '${iso(monday, -9)}';`);
+await db.exec(`select set_config('request.jwt.claim.sub', '${ID.dina}', true);`);
+await db.query(`insert into public.work_days (employee_id, work_date, status, time_out) values ($1, $2, 'recorded', now()) on conflict do nothing`, [ID.maria, iso(monday, -9)]);
+r = await db.query(`select public.analytics_snapshot($1, $1::date + 6) a`, [monday]);
+ok('...with only 1 full week: "not enough data yet"', r.rows[0].a.forecast.enough === false && r.rows[0].a.forecast.weeks === 1, JSON.stringify(r.rows[0].a.forecast));
+await db.exec(`rollback;`);
+
+// Reports and the archive.
+r = await as('dina', `select public.report_snapshot('2025-03-03', '2025-03-23') a`);
+const rep = val(r, 'a');
+ok('Report: every line, day and total of the period', rep?.lines?.length === 18 && rep?.days?.length === 18 && near(rep?.summary?.amount, 1350) && rep?.employees?.length === 2, r.error ?? JSON.stringify(rep?.summary));
+ok('...employee totals = operation totals = summary', near(rep.employees.reduce((s, e) => s + Number(e.amount), 0), 1350) && near(rep.operations.reduce((s, e) => s + Number(e.amount), 0), 1350));
+r = await db.query(`select public.create_due_archives('2025-03-23') n`);
+ok('Archive: nothing is saved before the 3 weeks are over', r.rows[0].n === 0);
+r = await db.query(`select public.create_due_archives('2025-03-24') n`);
+ok('...the Monday after, the first 3 weeks are saved', r.rows[0].n === 1);
+r = await db.query(`select public.create_due_archives('2025-03-24') n`);
+ok('...running it again saves nothing twice', r.rows[0].n === 0);
+r = await db.query(`select public.create_due_archives('2025-05-05') n`);
+ok('...missed periods are caught up without a gap', r.rows[0].n === 2);
+r = await as('dina', `select public.archive_list() a`);
+const list = val(r, 'a');
+ok('Archive list: newest first, with the next dates', list?.archives?.length === 3 && list.archives[2].from === '2025-03-03' && list.archives[0].to === '2025-05-04' && list.next_from === '2025-05-05', r.error ?? JSON.stringify(list));
+r = await as('ken', `select public.archive_get($1) a`, [list.archives[2].id]);
+ok('An archive holds the full report of its 3 weeks only', val(r, 'a')?.lines?.length === 18 && val(r, 'a')?.to === '2025-03-23', r.error);
+r = await as('juan', `select public.archive_get($1) a`, [list.archives[2].id]);
+ok('An employee cannot open an archive', !!r.error, r.error);
+r = await as('juan', `select count(*)::int n from public.report_archives`);
+ok('...nor see the table', r.rows?.[0].n === 0, r.error);
+for (const who of ['ken', 'dina']) {
+  r = await as(who, `delete from public.report_archives returning id`);
+  ok(`Archives cannot be deleted (${who})`, !!r.error || r.rows?.length === 0);
+}
+r = await as('dina', `select public.create_due_archives()`);
+ok('Apps cannot start an archive themselves', !!r.error);
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
 process.exit(failures ? 1 : 0);
