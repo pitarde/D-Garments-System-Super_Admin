@@ -45,4 +45,8 @@ cross join (values
   ('QC',                  14, 'piece')
 ) as op (name, sequence, pay_unit)
 where g.name = 'Polo Straight'
+  -- Updated 2026-12-24: Packing is called Fold now (migration 20261224000001),
+  -- so running this again never brings Packing back.
+  and not (op.name = 'Packing' and exists (select 1 from public.operations f
+             where f.garment_id = g.id and f.name = 'Fold'))
 on conflict (garment_id, name) do nothing;

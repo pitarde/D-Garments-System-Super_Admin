@@ -16,6 +16,7 @@ export const PortalError = {
   serverFunction: 'serverFunction',
   resetLinkInvalid: 'resetLinkInvalid',
   nameTaken: 'nameTaken',
+  requestWaiting: 'requestWaiting',
   // Module 3 – catalog and prices
   catalogNameTaken: 'catalogNameTaken',
   catalogNameInvalid: 'catalogNameInvalid',
@@ -86,7 +87,8 @@ export const tidyName = (s) => s.trim().replace(/\s+/g, ' ');
 
 const DAY = 24 * 60 * 60 * 1000;
 
-export function accountFromRow(j) {
+/** `waiting` = has a payment request that is not paid yet: the role is locked. */
+export function accountFromRow(j, waiting = false) {
   return {
     id: j.id,
     fullName: j.full_name,
@@ -101,6 +103,7 @@ export function accountFromRow(j) {
     gcashNo: j.gcash_no ?? null,
     isActive: j.is_active ?? true,
     lastSeenAt: j.last_seen_at ? new Date(j.last_seen_at) : null,
+    requestWaiting: waiting,
   };
 }
 
@@ -136,9 +139,9 @@ export function requestFromRow(j) {
   };
 }
 
-/** Result of approve / create / "Generate password": shown once. */
-export function passwordResultFrom(j) {
-  return { password: String(j?.password ?? ''), emailSent: j?.email_sent === true };
+/** Result of approve / create: whether the "account ready" email went out. */
+export function createdFrom(j) {
+  return { emailSent: j?.email_sent === true };
 }
 
 // ------------------------------------------------------------ Module 3: catalog
@@ -159,6 +162,13 @@ export function parsePrice(text) {
 }
 
 /** ₱1.08 / ₱1,250.00 (always 2 decimals, like the app). */
+/** "Maria Clara Reyes" → "MR" (round avatars). */
+export function initials(name) {
+  const words = name.trim().split(/\s+/);
+  const last = words.length > 1 ? words.at(-1)[0] : '';
+  return ((words[0]?.[0] ?? '') + last).toUpperCase();
+}
+
 export const peso = (n) =>
   `₱${Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 

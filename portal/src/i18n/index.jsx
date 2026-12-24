@@ -64,6 +64,8 @@ export function errorText(t, error) {
       return t('errorResetLinkInvalid');
     case PortalError.nameTaken:
       return t('errorNameTaken');
+    case PortalError.requestWaiting:
+      return t('roleLocked');
     case PortalError.catalogNameTaken:
       return t('errorCatalogNameTaken');
     case PortalError.catalogNameInvalid:

@@ -11,6 +11,8 @@ import { AnalyticsPage } from './AnalyticsPage.jsx';
 import { ReportsPage } from './ReportsPage.jsx';
 import { AuditPage } from './AuditPage.jsx';
 import { useRepo } from '../lib/context.jsx';
+import { initials } from '../lib/models.js';
+import { useScrollLock } from '../lib/scrollLock.js';
 import { Icon } from '../components/icons.jsx';
 
 /**
@@ -55,8 +57,10 @@ const tabIcon = (x, on) => (on ? x.icon : `${x.icon}_outlined`);
 /**
  * Signed-in layout: the navy side bar (grouped, with red counts – Ken's
  * M4-01 and M4-10 notes) is always on the left from 840 px; below that it
- * slides in with the ☰ button. Top bar: page name, language, the Super
- * Admin's name (from 600 px) and Log out (asks first).
+ * slides in with the ☰ button, which sits in a small top bar with the page
+ * name (wide windows need no top bar: every page has its own title).
+ * Language, Log out (asks first) and the Super Admin's name are at the
+ * bottom of the side bar (redesign, 2026-12-24).
  */
 export function Shell({ me }) {
   const { t, lang, setLang } = useLanguage();
@@ -104,6 +108,8 @@ export function Shell({ me }) {
     if (!repo.markSeen || !countedPages.includes(tab)) return;
     repo.markSeen(tab).catch(() => {});
   }, [repo, tab]);
+
+  useScrollLock(menuOpen);
 
   // Esc closes the slide-in menu.
   useEffect(() => {
@@ -158,11 +164,9 @@ export function Shell({ me }) {
           <div className="side-logo">
             <img src="/logo_mark.png" alt="" />
           </div>
-          <div>
-            <div className="side-brand-name">{t('brandName')}</div>
-            <div className="side-brand-sub">{t('portalSubtitle')}</div>
-          </div>
+          <div className="side-brand-name">{t('brandName')}</div>
         </div>
+        <div className="side-groups">
         {groups.map((g) => (
           <div className="side-group" key={g.title ?? 'main'}>
             {g.title && <div className="side-group-title">{t(g.title)}</div>}
@@ -192,6 +196,35 @@ export function Shell({ me }) {
             })}
           </div>
         ))}
+        </div>
+        <div className="side-foot">
+          <button
+            type="button"
+            className="side-item"
+            aria-label={t('languageLabel')}
+            onClick={() => setLang(lang === 'en' ? 'fil' : 'en')}
+          >
+            <span aria-hidden="true" className="side-icon">
+              <Icon name="language" size={22} />
+            </span>
+            {lang === 'en' ? 'English' : 'Filipino'}
+          </button>
+          <button type="button" className="side-item" onClick={logOut}>
+            <span aria-hidden="true" className="side-icon">
+              <Icon name="logout" size={22} />
+            </span>
+            {t('logout')}
+          </button>
+          <div className="side-user">
+            <span className="avatar" aria-hidden="true">
+              {initials(me.fullName)}
+            </span>
+            <div className="ellipsis">
+              <b>{me.fullName}</b>
+              <span>{t('superAdmin')}</span>
+            </div>
+          </div>
+        </div>
       </nav>
 
       <div className="shell-main">
@@ -208,26 +241,7 @@ export function Shell({ me }) {
               <Icon name="menu" size={24} />
               {countedPages.some((id) => counts[id] > 0) && <span className="menu-dot" aria-hidden="true" />}
             </button>
-            <span className="crumb">{t('portalSubtitle')} /</span> <b>{t(current.label)}</b>
-          </div>
-          <div className="top-actions">
-            <button
-              type="button"
-              className="btn btn-outline btn-small"
-              aria-label={t('languageLabel')}
-              title={t('languageLabel')}
-              onClick={() => setLang(lang === 'en' ? 'fil' : 'en')}
-            >
-              <Icon name="language" size={18} />
-              {lang === 'en' ? 'EN · FIL' : 'FIL · EN'}
-            </button>
-            <span className="top-user">
-              {me.fullName} · {t('superAdmin')}
-            </span>
-            <button type="button" className="btn btn-outline btn-small" onClick={logOut}>
-              <Icon name="logout" size={18} />
-              {t('logout')}
-            </button>
+            <b>{t(current.label)}</b>
           </div>
         </header>
 
@@ -256,21 +270,6 @@ export function PageHead({ title, subtitle, action }) {
         {subtitle && <p className="page-subtitle">{subtitle}</p>}
       </div>
       {action}
-    </div>
-  );
-}
-
-/** Headline numbers: all in one row on wide content, two per row otherwise. */
-export function Metrics({ items }) {
-  return (
-    <div className="metrics" data-count={items.length}>
-      {items.map(({ label, value, tone, note }) => (
-        <div className="metric" key={label}>
-          <span className="metric-label">{label}</span>
-          <b className={`metric-value${tone ? ` metric-${tone}` : ''}`}>{value}</b>
-          {note && <span className="small muted">{note}</span>}
-        </div>
-      ))}
     </div>
   );
 }

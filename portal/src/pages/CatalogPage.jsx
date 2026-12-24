@@ -4,9 +4,11 @@ import { useLoad, useRepo } from '../lib/context.jsx';
 import { FieldLimits, PortalError, catalogCounts, parsePrice, peso, tidyName } from '../lib/models.js';
 import { mapPortalError } from '../lib/repository.js';
 import {
+  ActionRow,
   Dialog,
   NoticeBox,
-  SelectField,
+  SearchBox,
+  Skeleton,
   Spinner,
   StatusBadge,
   TextField,
@@ -15,13 +17,15 @@ import {
   useMore,
 } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
-import { Metrics, PageHead } from './Shell.jsx';
+import { PageHead } from './Shell.jsx';
 
 /**
  * Module 3 – Catalog and prices (Ken, 2026-12-21). Styles and operations
- * are always listed A–Z (Ken's M3-17 note: no up/down arrows). Overview first: the
- * styles with their counts; open a style for its operations, prices and
- * job roles. Only the Super Admin changes them; the apps read them.
+ * are always listed A–Z (Ken's M3-17 note: no up/down arrows). The styles
+ * first; open one for its operations, prices and job roles. Both lists have
+ * the same tabs: All, Without a price (what Ken still has to do) and
+ * Switched off (redesign, 2026-12-24). Only the Super Admin changes them;
+ * the apps read them.
  *
  * Ken's rules: a new price starts today or later (earlier work keeps the
  * old price); the first price also covers work already recorded; All
@@ -45,15 +49,18 @@ export function CatalogPage({ version, onChanged }) {
   const opened = catalog?.styles.find((s) => s.id === styleId);
 
   const styles = catalog?.styles ?? [];
-  const inUse = styles.filter((s) => s.active);
-  const all = catalogCounts(inUse.flatMap((s) => s.operations));
+  const inTab = {
+    all: () => true,
+    noPrice: (s) => s.active && catalogCounts(s.operations).pending > 0,
+    off: (s) => !s.active,
+  };
   const q = query.trim().toLowerCase();
-  const shown = styles.filter((s) => {
-    if (status === 'active' && !s.active) return false;
-    if (status === 'off' && s.active) return false;
-    if (!q) return true;
-    return s.name.toLowerCase().includes(q) || s.operations.some((o) => o.name.toLowerCase().includes(q));
-  });
+  /** The operations a search found, when the style's own name doesn't match. */
+  const found = (s) =>
+    q && !s.name.toLowerCase().includes(q) ? s.operations.filter((o) => o.name.toLowerCase().includes(q)) : [];
+  const shown = styles.filter(
+    (s) => inTab[status](s) && (!q || s.name.toLowerCase().includes(q) || found(s).length > 0),
+  );
   const more = useMore(shown, `${q}|${status}`);
 
   if (opened) {
@@ -67,8 +74,6 @@ export function CatalogPage({ version, onChanged }) {
     );
   }
 
-  const n = (v) => (data.loading && !catalog ? '…' : String(v));
-
   const addStyle = () =>
     open((close) => (
       <StyleForm
@@ -79,146 +84,197 @@ export function CatalogPage({ version, onChanged }) {
       />
     ));
 
+  const about = (s) => {
+    const hits = found(s);
+    return hits.length > 0
+      ? hits.map((o) => o.name).join(', ')
+      : t('operationsCount', { count: catalogCounts(s.operations).operations });
+  };
+
   return (
     <div className="page">
       <PageHead
         title={t('catalogTitle')}
-        subtitle={t('catalogSubtitle')}
         action={
           <button type="button" className="btn btn-primary" onClick={addStyle}>
             <Icon name="add" /> {t('addStyle')}
           </button>
         }
       />
-      <Metrics
-        items={[
-          { label: t('metricStyles'), value: n(inUse.length) },
-          { label: t('metricOperations'), value: n(all.operations) },
-          { label: t('metricRatePending'), value: n(all.pending), tone: 'warning' },
-          { label: t('metricPlanned'), value: n(all.planned) },
-        ]}
-      />
-      <div className="filter-bar">
-        <div className="filter-search">
-          <TextField
-            label={t('search')}
-            value={query}
-            onChange={setQuery}
-            maxLength={FieldLimits.search}
-            placeholder={t('searchCatalogHint')}
-          />
-        </div>
-        <div className="filter-selects filter-selects-1">
-          <SelectField
-            label={t('filterStatus')}
-            value={status}
-            onChange={(v) => setStatus(v ?? 'all')}
-            options={[
-              ['all', t('all')],
-              ['active', t('statusInUse')],
-              ['off', t('statusSwitchedOff')],
-            ]}
-          />
-        </div>
-      </div>
-
-      {data.loading && !catalog ? (
-        <div className="loading-box">
-          <Spinner label={t('catalogTitle')} />
-        </div>
-      ) : data.error ? (
-        <div>
-          <NoticeBox kind="error">{errorText(t, mapPortalError(data.error).error)}</NoticeBox>
-          <button type="button" className="btn btn-text" onClick={data.reload}>
-            {t('retry')}
-          </button>
-        </div>
-      ) : shown.length === 0 ? (
-        <div className="empty-card">{styles.length === 0 ? t('noStylesYet') : t('noStylesMatch')}</div>
-      ) : (
-        <>
-        <div className={`list-host${more.scroll}`}>
-          <table className="table list-table">
-            <thead>
-              <tr>
-                <th>{t('colStyle')}</th>
-                <th>{t('colOperations')}</th>
-                <th>{t('colRatePending')}</th>
-                <th>{t('colPlanned')}</th>
-                <th>{t('colStatus')}</th>
-                <th>
-                  <span className="visually-hidden">{t('openStyle')}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {more.items.map((s) => {
-                const c = catalogCounts(s.operations);
-                return (
-                  <tr key={s.id}>
-                    <td>
-                      <b>{s.name}</b>
-                    </td>
-                    <td>{c.operations}</td>
-                    <td>
-                      {c.pending > 0 ? (
-                        <StatusBadge kind="pending">{t('ratePendingCount', { count: c.pending })}</StatusBadge>
-                      ) : (
-                        <span className="muted">{c.operations > 0 ? t('allPriced') : '—'}</span>
-                      )}
-                    </td>
-                    <td>{c.planned > 0 ? c.planned : <span className="muted">—</span>}</td>
-                    <td>
-                      <StyleBadge active={s.active} />
-                    </td>
-                    <td className="cell-end">
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-small"
-                        aria-label={`${t('openStyle')}: ${s.name}`}
-                        onClick={() => setStyleId(s.id)}
-                      >
-                        {t('openStyle')} <Icon name="chevron_right" size={18} />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <div className="list-cards">
-            {more.items.map((s) => {
-              const c = catalogCounts(s.operations);
-              return (
-                <button type="button" className="card list-card" key={s.id} onClick={() => setStyleId(s.id)}>
-                  <span className="card-top">
-                    <b>{s.name}</b>
-                    <StyleBadge active={s.active} />
-                  </span>
-                  <span className="small muted">{t('operationsCount', { count: c.operations })}</span>
-                  {c.pending > 0 && (
-                    <StatusBadge kind="pending">{t('ratePendingCount', { count: c.pending })}</StatusBadge>
-                  )}
-                  {c.planned > 0 && <span className="small muted">{t('plannedCount', { count: c.planned })}</span>}
-                </button>
-              );
-            })}
+      <section className="ov-card list-section" aria-label={t('catalogTitle')}>
+        <ListBar
+          tab={status}
+          onTab={setStatus}
+          counts={catalog && Object.fromEntries(Object.entries(inTab).map(([k, f]) => [k, styles.filter(f).length]))}
+          query={query}
+          onQuery={setQuery}
+          hint={t('searchCatalogHint')}
+        />
+        {status === 'noPrice' && <p className="list-note">{t('ratePendingNote')}</p>}
+        {data.error ? (
+          <div>
+            <NoticeBox kind="error">{errorText(t, mapPortalError(data.error).error)}</NoticeBox>
+            <button type="button" className="btn btn-text" onClick={data.reload}>
+              {t('retry')}
+            </button>
           </div>
-        </div>
-        {more.button}
-        </>
-      )}
-      <p className="small muted">{t('ratePendingNote')}</p>
+        ) : !catalog ? (
+          <div className="skeleton-rows" role="progressbar" aria-label={t('catalogTitle')}>
+            {[1, 2, 3].map((x) => (
+              <Skeleton key={x} height={48} />
+            ))}
+          </div>
+        ) : shown.length === 0 ? (
+          <Empty
+            tab={status}
+            query={q}
+            none={styles.length === 0 ? t('noStylesYet') : t('nothingHere')}
+            onClear={() => setQuery('')}
+          />
+        ) : (
+          <>
+            <div className={`list-host${more.scroll}`}>
+              <table className="table list-table people-table">
+                <thead>
+                  <tr>
+                    <th>{t('colStyle')}</th>
+                    <th>{t('colPrices')}</th>
+                    <th>
+                      <span className="visually-hidden">{t('openStyle')}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {more.items.map((s) => (
+                    <tr key={s.id}>
+                      <td>
+                        <Item name={s.name} about={about(s)} off={!s.active} icon="checkroom_outlined" />
+                      </td>
+                      <td>
+                        <Prices operations={s.operations} />
+                      </td>
+                      <td className="cell-end">
+                        <button
+                          type="button"
+                          className="btn btn-soft"
+                          aria-label={`${t('openStyle')}: ${s.name}`}
+                          onClick={() => setStyleId(s.id)}
+                        >
+                          {t('openStyle')}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="list-cards">
+                {more.items.map((s) => (
+                  <button type="button" className="person-card" key={s.id} onClick={() => setStyleId(s.id)}>
+                    <Item name={s.name} about={about(s)} off={!s.active} icon="checkroom_outlined" />
+                    <Prices operations={s.operations} />
+                    <Icon name="chevron_right" size={20} className="ov-go" />
+                  </button>
+                ))}
+              </div>
+            </div>
+            {more.button}
+          </>
+        )}
+      </section>
     </div>
   );
 }
 
-function StyleBadge({ active }) {
+/** Tabs (All, Without a price, Switched off) and the search. */
+function ListBar({ tab, onTab, counts, query, onQuery, hint }) {
   const { t } = useLanguage();
-  return active ? (
-    <StatusBadge kind="ok">{t('statusInUse')}</StatusBadge>
-  ) : (
-    <StatusBadge kind="error">{t('statusSwitchedOff')}</StatusBadge>
+  return (
+    <div className="list-bar">
+      <div className="segmented segmented-3" role="tablist" aria-label={t('filterStatus')}>
+        {[
+          ['all', t('all')],
+          ['noPrice', t('tabNoPrice')],
+          ['off', t('statusSwitchedOff')],
+        ].map(([id, label]) => (
+          <button
+            type="button"
+            role="tab"
+            key={id}
+            aria-selected={tab === id}
+            className={`seg${tab === id ? ' seg-on' : ''}`}
+            onClick={() => onTab(id)}
+          >
+            {label} {counts && <span className="seg-count">{counts[id]}</span>}
+          </button>
+        ))}
+      </div>
+      <SearchBox
+        label={t('search')}
+        value={query}
+        onChange={onQuery}
+        maxLength={FieldLimits.search}
+        placeholder={hint}
+      />
+    </div>
+  );
+}
+
+/** Nothing to show: no match, nothing left to price (good), or no items. */
+function Empty({ tab, query, none, onClear }) {
+  const { t } = useLanguage();
+  const done = !query && tab === 'noPrice';
+  return (
+    <div className="empty">
+      <span className={`chip${done ? ' chip-ok' : ''}`}>
+        <Icon name={query ? 'search' : done ? 'check' : 'checkroom_outlined'} size={24} />
+      </span>
+      <p>{query ? t('noMatches') : done ? t('allPricedLong') : none}</p>
+      {query && (
+        <button type="button" className="btn btn-outline" onClick={onClear}>
+          {t('clearSearch')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A name with a line under it; "Switched off" only when it is. */
+function Item({ name, about, off, icon }) {
+  const { t } = useLanguage();
+  return (
+    <span className={`person${off ? ' item-off' : ''}`}>
+      {icon && (
+        <span className="chip">
+          <Icon name={icon} size={20} />
+        </span>
+      )}
+      <span className="person-text">
+        <span className="item-name">
+          <b>{name}</b>
+          {off && <StatusBadge kind="error">{t('statusSwitchedOff')}</StatusBadge>}
+        </span>
+        {about && <span>{about}</span>}
+      </span>
+    </span>
+  );
+}
+
+function Prices({ operations }) {
+  const { t } = useLanguage();
+  const c = catalogCounts(operations);
+  return (
+    <span className="last-used">
+      {c.pending > 0 ? (
+        <StatusBadge kind="pending">{t('ratePendingCount', { count: c.pending })}</StatusBadge>
+      ) : c.operations > 0 ? (
+        <span className="all-priced">
+          <Icon name="check" size={18} /> {t('allPriced')}
+        </span>
+      ) : (
+        <span className="muted">—</span>
+      )}
+      {c.planned > 0 && <span className="small muted">{t('plannedCount', { count: c.planned })}</span>}
+    </span>
   );
 }
 
@@ -257,11 +313,18 @@ function StyleView({ style, catalog, onBack, onChanged }) {
   const confirm = useConfirm();
   const { open, showToast } = useDialogs();
   const date = useDate();
-  const c = catalogCounts(style.operations);
+  const [tab, setTab] = useState('all');
+  const [query, setQuery] = useState('');
   const roleName = Object.fromEntries(catalog.jobRoles.map((r) => [r.id, r.name]));
   // Listed A–Z (Ken, M3-17 note); the server sends them A–Z too.
-  const ops = style.operations;
-  const opsMore = useMore(ops, style.id);
+  const inTab = {
+    all: () => true,
+    noPrice: (o) => o.active && o.rate == null,
+    off: (o) => !o.active,
+  };
+  const q = query.trim().toLowerCase();
+  const ops = style.operations.filter((o) => inTab[tab](o) && o.name.toLowerCase().includes(q));
+  const opsMore = useMore(ops, `${style.id}|${tab}|${q}`);
 
   const dialog = (render) =>
     open((close) =>
@@ -302,23 +365,30 @@ function StyleView({ style, catalog, onBack, onChanged }) {
       .filter(Boolean)
       .sort()
       .join(', ');
-  const priceNow = (op) =>
-    op.rate == null ? <StatusBadge kind="pending">{t('ratePending')}</StatusBadge> : <b>{peso(op.rate)}</b>;
-  const next = (op) =>
-    op.next ? (
-      <span>
-        {peso(op.next.rate)} <span className="small muted block">{t('fromDate', { date: date(op.next.from) })}</span>
-      </span>
-    ) : (
-      <span className="muted">—</span>
-    );
+  /** The price now, and the next one with its date when it is planned. */
+  const price = (op) => (
+    <span className="price-cell">
+      {op.rate == null ? (
+        <StatusBadge kind="pending">{t('ratePending')}</StatusBadge>
+      ) : (
+        <b className="price-now">{peso(op.rate)}</b>
+      )}
+      {op.next && (
+        <span className="price-next">
+          <Icon name="schedule" size={16} label={t('colNextPrice')} />
+          <b>{peso(op.next.rate)}</b>
+          <span>{t('fromDate', { date: date(op.next.from) })}</span>
+        </span>
+      )}
+    </span>
+  );
   const actions = (op) => (
     <span className="row-actions">
-      <button type="button" className="btn btn-outline btn-small" onClick={() => setPrice(op)}>
-        {t('setPrice')}
-      </button>
-      <button type="button" className="btn btn-outline btn-small" onClick={() => editOperation(op)}>
+      <button type="button" className="btn btn-outline" onClick={() => editOperation(op)}>
         {t('edit')}
+      </button>
+      <button type="button" className="btn btn-soft" onClick={() => setPrice(op)}>
+        {t('setPrice')}
       </button>
     </span>
   );
@@ -330,100 +400,82 @@ function StyleView({ style, catalog, onBack, onChanged }) {
       </button>
       <PageHead
         title={style.name}
-        subtitle={t('styleSubtitle')}
         action={
-          <button type="button" className="btn btn-primary" onClick={addOperation}>
-            <Icon name="add" /> {t('addOperation')}
-          </button>
+          <div className="head-actions">
+            <button
+              type="button"
+              className={`btn ${style.active ? 'btn-outline-danger' : 'btn-outline'}`}
+              onClick={switchStyle}
+            >
+              {style.active ? t('switchOff') : t('switchOn')}
+            </button>
+            <button type="button" className="btn btn-outline" onClick={rename}>
+              {t('renameStyle')}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={addOperation}>
+              <Icon name="add" /> {t('addOperation')}
+            </button>
+          </div>
         }
       />
-      <div className="style-tools">
-        <StyleBadge active={style.active} />
-        <button type="button" className="btn btn-outline btn-small" onClick={rename}>
-          {t('renameStyle')}
-        </button>
-        <button
-          type="button"
-          className={`btn btn-small ${style.active ? 'btn-outline-danger' : 'btn-outline'}`}
-          onClick={switchStyle}
-        >
-          {style.active ? t('switchOff') : t('switchOn')}
-        </button>
-      </div>
       {!style.active && <NoticeBox kind="pending">{t('styleOffNotice')}</NoticeBox>}
-      <Metrics
-        items={[
-          { label: t('metricOperations'), value: String(c.operations) },
-          { label: t('metricRatePending'), value: String(c.pending), tone: 'warning' },
-          { label: t('metricPlanned'), value: String(c.planned) },
-        ]}
-      />
-      <h2 className="section-title">{t('operationsHeading')}</h2>
-      {ops.length === 0 ? (
-        <div className="empty-card">{t('noOperationsYet')}</div>
-      ) : (
-        <>
-        <div className={`list-host${opsMore.scroll}`}>
-          <table className="table list-table">
-            <thead>
-              <tr>
-                <th>{t('colOperation')}</th>
-                <th>{t('colPriceNow')}</th>
-                <th>{t('colNextPrice')}</th>
-                <th>{t('colJobRoles')}</th>
-                <th>{t('colStatus')}</th>
-                <th>
-                  <span className="visually-hidden">{t('colActions')}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {opsMore.items.map((op) => (
-                <tr key={op.id} className={op.active ? undefined : 'row-off'}>
-                  <td>
-                    <b>{op.name}</b>
-                  </td>
-                  <td>{priceNow(op)}</td>
-                  <td>{next(op)}</td>
-                  <td className="small">{roles(op)}</td>
-                  <td>
-                    <StyleBadge active={op.active} />
-                  </td>
-                  <td className="cell-end">{actions(op)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="list-cards">
-            {opsMore.items.map((op) => (
-              <div className={`card list-card op-card${op.active ? '' : ' row-off'}`} key={op.id}>
-                <span className="card-top">
-                  <b>{op.name}</b>
-                  <StyleBadge active={op.active} />
-                </span>
-                <dl className="mini-list">
-                  <div>
-                    <dt>{t('colPriceNow')}</dt>
-                    <dd>{priceNow(op)}</dd>
+      <section className="ov-card list-section" aria-label={t('operationsHeading')}>
+        <ListBar
+          tab={tab}
+          onTab={setTab}
+          counts={Object.fromEntries(Object.entries(inTab).map(([k, f]) => [k, style.operations.filter(f).length]))}
+          query={query}
+          onQuery={setQuery}
+          hint={t('searchOperationHint')}
+        />
+        {ops.length === 0 ? (
+          <Empty
+            tab={style.operations.length === 0 ? 'all' : tab}
+            query={q}
+            none={style.operations.length === 0 ? t('noOperationsYet') : t('nothingHere')}
+            onClear={() => setQuery('')}
+          />
+        ) : (
+          <>
+            <div className={`list-host${opsMore.scroll}`}>
+              <table className="table list-table people-table">
+                <thead>
+                  <tr>
+                    <th>{t('colOperation')}</th>
+                    <th>{t('colPriceNow')}</th>
+                    <th>{t('colJobRoles')}</th>
+                    <th>
+                      <span className="visually-hidden">{t('colActions')}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {opsMore.items.map((op) => (
+                    <tr key={op.id}>
+                      <td>
+                        <Item name={op.name} off={!op.active} />
+                      </td>
+                      <td>{price(op)}</td>
+                      <td>{roles(op)}</td>
+                      <td className="cell-end">{actions(op)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="list-cards">
+                {opsMore.items.map((op) => (
+                  <div className="person-card op-item" key={op.id}>
+                    <Item name={op.name} about={roles(op)} off={!op.active} />
+                    {price(op)}
+                    {actions(op)}
                   </div>
-                  <div>
-                    <dt>{t('colNextPrice')}</dt>
-                    <dd>{next(op)}</dd>
-                  </div>
-                  <div>
-                    <dt>{t('colJobRoles')}</dt>
-                    <dd>{roles(op)}</dd>
-                  </div>
-                </dl>
-                <span className="card-foot">{actions(op)}</span>
+                ))}
               </div>
-            ))}
-          </div>
-        </div>
-        {opsMore.button}
-        </>
-      )}
-      <p className="small muted">{t('allAroundNote')}</p>
+            </div>
+            {opsMore.button}
+          </>
+        )}
+      </section>
     </div>
   );
 }
@@ -464,16 +516,12 @@ function StyleForm({ existing, onClose }) {
     <Dialog
       title={existing ? t('renameStyle') : t('addStyle')}
       busy={busy}
+      closeX
       onClose={() => onClose(false)}
       actions={
-        <>
-          <button type="button" className="btn btn-outline" disabled={busy} onClick={() => onClose(false)}>
-            {t('cancel')}
-          </button>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>
-            {busy ? <Spinner light label={t('saving')} /> : t('save')}
-          </button>
-        </>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>
+          {busy ? <Spinner light label={t('saving')} /> : t('save')}
+        </button>
       }
     >
       <TextField
@@ -484,7 +532,8 @@ function StyleForm({ existing, onClose }) {
           setFieldError(null);
         }}
         maxLength={FieldLimits.catalogName}
-        hint={existing ? t('renameHint') : t('styleNameHint')}
+        placeholder={t('styleNameHint')}
+        hint={existing ? t('renameHint') : undefined}
         error={nameError}
         autoFocus
         onEnter={save}
@@ -567,16 +616,12 @@ function OperationForm({ style, existing, jobRoles, today, onClose }) {
     <Dialog
       title={editing ? t('editOperation') : t('addOperationTo', { style: style.name })}
       busy={busy}
+      closeX
       onClose={() => onClose(false)}
       actions={
-        <>
-          <button type="button" className="btn btn-outline" disabled={busy} onClick={() => onClose(false)}>
-            {t('cancel')}
-          </button>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>
-            {busy ? <Spinner light label={t('saving')} /> : t('save')}
-          </button>
-        </>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>
+          {busy ? <Spinner light label={t('saving')} /> : t('save')}
+        </button>
       }
     >
       <TextField
@@ -587,7 +632,7 @@ function OperationForm({ style, existing, jobRoles, today, onClose }) {
           setErrors((x) => ({ ...x, name: undefined }));
         }}
         maxLength={FieldLimits.catalogName}
-        hint={editing ? t('renameHint') : t('operationNameHint')}
+        hint={editing ? t('renameHint') : undefined}
         error={nameError}
         autoFocus
       />
@@ -601,16 +646,15 @@ function OperationForm({ style, existing, jobRoles, today, onClose }) {
               disabled={r.getsAll || busy}
               onChange={() => toggle(r.id)}
             />
-            <span>
-              {r.name}
-              {r.getsAll && <span className="small muted block">{t('getsAllOperations')}</span>}
-            </span>
+            <span>{r.name}</span>
+            {r.getsAll && <span className="small muted">{t('getsAllOperations')}</span>}
           </label>
         ))}
       </fieldset>
       {!editing && (
         <TextField
-          label={t('firstPriceOptional')}
+          label={t('pricePerPiece')}
+          labelExtra={<span className="optional">{t('optional')}</span>}
           value={price}
           onChange={(v) => {
             setPrice(v);
@@ -626,16 +670,13 @@ function OperationForm({ style, existing, jobRoles, today, onClose }) {
       {otherError && <NoticeBox kind="error">{otherError}</NoticeBox>}
       {editing && (
         <section className="access">
-          <h3 className="access-title">{t('operationStatus')}</h3>
-          <p className="small muted">{existing.active ? t('operationOnHelp') : t('operationOffHelp')}</p>
-          <button
-            type="button"
-            className={`btn btn-small ${existing.active ? 'btn-outline-danger' : 'btn-outline'}`}
+          <ActionRow
+            icon={existing.active ? 'block' : 'check'}
+            label={existing.active ? t('switchOff') : t('switchOn')}
+            danger={existing.active}
             disabled={busy}
             onClick={switchOperation}
-          >
-            {existing.active ? t('switchOff') : t('switchOn')}
-          </button>
+          />
         </section>
       )}
     </Dialog>
@@ -703,30 +744,22 @@ function PriceDialog({ operation, today, onClose }) {
     <Dialog
       title={t('priceTitle', { name: operation.name })}
       busy={busy}
+      closeX
       onClose={() => onClose(false)}
       actions={
-        <>
-          <button type="button" className="btn btn-outline" disabled={busy} onClick={() => onClose(false)}>
-            {t('cancel')}
-          </button>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>
-            {busy ? <Spinner light label={t('saving')} /> : t('savePrice')}
-          </button>
-        </>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>
+          {busy ? <Spinner light label={t('saving')} /> : t('savePrice')}
+        </button>
       }
     >
-      <dl className="detail-list">
-        <div className="detail-row">
-          <dt>{t('colPriceNow')}</dt>
-          <dd>
-            {operation.rate == null ? (
-              <StatusBadge kind="pending">{t('ratePending')}</StatusBadge>
-            ) : (
-              <b>{t('perPiece', { price: peso(operation.rate) })}</b>
-            )}
-          </dd>
-        </div>
-      </dl>
+      <div className="price-box">
+        <span>{t('colPriceNow')}</span>
+        {operation.rate == null ? (
+          <StatusBadge kind="pending">{t('ratePending')}</StatusBadge>
+        ) : (
+          <b>{t('perPiece', { price: peso(operation.rate) })}</b>
+        )}
+      </div>
 
       <div className="form-grid">
         <TextField
@@ -739,7 +772,6 @@ function PriceDialog({ operation, today, onClose }) {
           maxLength={FieldLimits.price}
           inputMode="decimal"
           placeholder="0.00"
-          hint={t('priceHint')}
           error={errors.price ?? fieldErr.price}
           autoFocus
           onEnter={save}
@@ -752,17 +784,16 @@ function PriceDialog({ operation, today, onClose }) {
             setFrom(v);
             setErrors((x) => ({ ...x, from: undefined }));
           }}
-          hint={t('startsOnHint')}
           error={errors.from ?? fieldErr.from}
         />
       </div>
-      {first ? (
-        <NoticeBox kind="info">
-          {operation.lines > 0 ? t('firstPriceCovers', { count: operation.lines }) : t('firstPriceNoLines')}
-        </NoticeBox>
-      ) : (
-        <NoticeBox kind="info">{t('newPriceRule')}</NoticeBox>
-      )}
+      <p className="small muted">
+        {!first
+          ? t('newPriceRule')
+          : operation.lines > 0
+            ? t('firstPriceCovers', { count: operation.lines })
+            : t('firstPriceNoLines')}
+      </p>
       {otherError && <NoticeBox kind="error">{otherError}</NoticeBox>}
 
       {operation.planned.length > 0 && (
@@ -787,25 +818,23 @@ function PriceDialog({ operation, today, onClose }) {
           </ul>
         </section>
       )}
-      <section>
-        <h3 className="sub-title">
-          <Icon name="history" size={18} /> {t('priceHistory')}
-        </h3>
-        {past.length === 0 ? (
-          <p className="small muted">{t('noPriceHistory')}</p>
-        ) : (
+      {past.length > 0 && (
+        <section>
+          <h3 className="sub-title">
+            <Icon name="history" size={18} /> {t('priceHistory')}
+          </h3>
           <ul className="price-list">
             {past.map((r, i) => (
               <li key={r.id}>
                 <span>
                   <b>{peso(r.rate)}</b> <span className="muted">{t('fromDate', { date: date(r.from) })}</span>
                 </span>
-                <span className="small muted">{i === 0 ? t('inEffect') : t('replaced')}</span>
+                {i === 0 && <StatusBadge kind="ok">{t('inEffect')}</StatusBadge>}
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
     </Dialog>
   );
 }

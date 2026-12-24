@@ -5,20 +5,21 @@ import { peso } from '../lib/models.js';
 import { manilaDate, periodRange } from '../lib/oversight.js';
 import { mapPortalError } from '../lib/repository.js';
 import { reportExcel, reportFileName, reportPdf, reportSections, saveBlob } from '../lib/reportFiles.js';
-import { NoticeBox, Spinner, useDialogs, useMore } from '../components/ui.jsx';
+import { KpiCards, NoticeBox, Skeleton, Spinner, useDialogs, useMore } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
-import { Metrics, PageHead } from './Shell.jsx';
-import { PeriodFilter, useFormats } from './oversightParts.jsx';
+import { PageHead } from './Shell.jsx';
+import { PeriodSelect, useFormats } from './oversightParts.jsx';
 
 const whole = (n) => Number(n).toLocaleString('en-PH');
 
 /**
  * Module 6 – Reports (Ken, 2026-12-22): any period as PDF or Excel, and the
- * automatic 3-weekly archives. Read only.
+ * automatic 3-weekly archives (redesigned 2026-12-24). Read only.
  */
 export function ReportsPage({ version }) {
   const { t } = useLanguage();
   const repo = useRepo();
+  const f = useFormats();
   const today = manilaDate(useClock()());
   const [period, setPeriod] = useState({ period: 'thisWeek', from: today, to: today });
   const [from, to] = period.period === 'custom' ? [period.from, period.to] : periodRange(period.period, today);
@@ -30,10 +31,11 @@ export function ReportsPage({ version }) {
 
   return (
     <div className="page">
-      <PageHead title={t('reportsTitle')} subtitle={t('reportsSubtitle')} />
-      <div className="filter-grid">
-        <PeriodFilter value={period} onChange={setPeriod} />
-      </div>
+      <PageHead
+        title={t('reportsTitle')}
+        subtitle={from && to ? `${f.day(from)} – ${f.day(to)}` : undefined}
+        action={<PeriodSelect value={period} onChange={setPeriod} />}
+      />
       {load.error ? (
         <div>
           <NoticeBox kind="error">{errorText(t, mapPortalError(load.error).error)}</NoticeBox>
@@ -41,45 +43,71 @@ export function ReportsPage({ version }) {
             {t('retry')}
           </button>
         </div>
-      ) : !r ? (
-        <div className="loading-box">
-          <Spinner label={t('reportsTitle')} />
-        </div>
       ) : (
-        <>
-          <Metrics
-            items={[
-              { label: t('repEmployees'), value: whole(s.workers) },
-              { label: t('colPieces'), value: whole(s.pieces) },
-              { label: t('anWorkValue'), value: peso(s.amount) },
-              { label: t('colPaid'), value: peso(s.paid) },
-            ]}
-          />
-          <p className="small muted section-help">{t('repContents')}</p>
-          <div className="button-row">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!ready || !!busy}
-              onClick={() => make('main', 'Report', 'pdf', async () => r)}
-            >
-              <Icon name="download" size={18} />
-              {busy === 'main-pdf' ? t('repMaking') : t('repPdf')}
-            </button>
-            <button
-              type="button"
-              className="btn btn-outline"
-              disabled={!ready || !!busy}
-              onClick={() => make('main', 'Report', 'xlsx', async () => r)}
-            >
-              <Icon name="download" size={18} />
-              {busy === 'main-xlsx' ? t('repMaking') : t('repExcel')}
-            </button>
-          </div>
-        </>
+        <KpiCards
+          label={t('reportsTitle')}
+          ready={r != null}
+          items={[
+            {
+              icon: 'payments_outlined',
+              label: t('anWorkValue'),
+              // Never a peso amount for work without a price.
+              value: s && (s.unpriced > 0 && s.amount === 0 ? t('ratePending') : peso(s.amount)),
+            },
+            { icon: 'check', label: t('colPaid'), value: s && peso(s.paid) },
+            { icon: 'groups_outlined', label: t('repEmployees'), value: s && whole(s.workers) },
+            { icon: 'checkroom_outlined', label: t('colPieces'), value: s && whole(s.pieces) },
+          ]}
+        />
       )}
-      <Archives version={version} busy={busy} make={make} />
+      <div className="ov-grid">
+        <Download report={r} ready={ready} busy={busy} make={make} />
+        <Archives version={version} today={today} busy={busy} make={make} />
+      </div>
     </div>
+  );
+}
+
+/** What the file holds, with how much of each, and the two file types. */
+function Download({ report: r, ready, busy, make }) {
+  const { t } = useLanguage();
+  const parts = [
+    ['repEmployees', r?.employees],
+    ['repOperations', r?.operations],
+    ['repPayments', r?.payments],
+    ['repLines', r?.lines],
+    ['repDays', r?.days],
+  ];
+  const button = (ext, look, label) => (
+    <button
+      type="button"
+      className={`btn ${look}`}
+      disabled={!ready || !!busy}
+      aria-busy={busy === `main-${ext}`}
+      onClick={() => make('main', 'Report', ext, async () => r)}
+    >
+      {busy === `main-${ext}` ? <Spinner light={ext === 'pdf'} /> : <Icon name="download" size={18} />}
+      {busy === `main-${ext}` ? t('repMaking') : label}
+    </button>
+  );
+  return (
+    <section className="ov-card rep-file" aria-labelledby="rep-file">
+      <div className="ov-head">
+        <h2 id="rep-file">{t('repInFile')}</h2>
+      </div>
+      <ul className="output-list">
+        {parts.map(([label, rows]) => (
+          <li key={label}>
+            <span>{t(label)}</span>
+            {rows ? <b>{whole(rows.length)}</b> : <Skeleton height={18} width={32} />}
+          </li>
+        ))}
+      </ul>
+      <div className="rep-buttons">
+        {button('xlsx', 'btn-outline', t('repExcel'))}
+        {button('pdf', 'btn-primary', t('repPdf'))}
+      </div>
+    </section>
   );
 }
 
@@ -112,7 +140,32 @@ function useReportFiles() {
   return { busy, make };
 }
 
-function Archives({ version, busy, make }) {
+/** Days from one "2026-12-14" to another, both counted. */
+const daysCounted = (from, to) => Math.round((new Date(`${to}T00:00:00Z`) - new Date(`${from}T00:00:00Z`)) / 864e5) + 1;
+
+/** The archive being filled now: its dates, how far it is, when it is saved. */
+function NextArchive({ data, today }) {
+  const { t } = useLanguage();
+  const f = useFormats();
+  const total = daysCounted(data.nextFrom, data.nextTo);
+  const day = Math.min(total, Math.max(0, daysCounted(data.nextFrom, today)));
+  return (
+    <div className="next-archive">
+      <div className="people-line">
+        <b>{t('repNextArchive')}</b>
+        <span>{t('repDayOf', { day, total })}</span>
+      </div>
+      <span className="op-bar" aria-hidden="true">
+        <span style={{ width: `${(day / total) * 100}%` }} />
+      </span>
+      <span className="small">
+        {t('repNextDates', { from: f.day(data.nextFrom), to: f.day(data.nextTo), on: f.day(data.nextOn) })}
+      </span>
+    </div>
+  );
+}
+
+function Archives({ version, today, busy, make }) {
   const { t } = useLanguage();
   const f = useFormats();
   const repo = useRepo();
@@ -128,23 +181,23 @@ function Archives({ version, busy, make }) {
         <button
           type="button"
           key={ext}
-          className="btn btn-outline btn-small"
+          className="btn btn-soft"
           disabled={!!busy}
           aria-label={t('repArchiveFile', { type: label, from: f.day(a.from), to: f.day(a.to) })}
           onClick={() => make(a.id, 'Archive', ext, () => repo.archive(a.id))}
         >
-          <Icon name="download" size={18} />
-          {busy === `${a.id}-${ext}` ? t('repMaking') : label}
+          {busy === `${a.id}-${ext}` ? <Spinner label={t('repMaking')} /> : <Icon name="download" size={18} />}
+          {label}
         </button>
       ))}
     </span>
   );
   return (
-    <section className="archive-part" aria-labelledby="rep-archives">
-      <h2 className="section-title" id="rep-archives">
-        {t('repArchives')}
-      </h2>
-      <p className="small muted section-help">{t('repArchivesHelp')}</p>
+    <section className="ov-card" aria-labelledby="rep-archives">
+      <div className="ov-head">
+        <h2 id="rep-archives">{t('repArchives')}</h2>
+      </div>
+      <p className="list-note">{t('repArchivesHelp')}</p>
       {load.error ? (
         <>
           <NoticeBox kind="error">{errorText(t, mapPortalError(load.error).error)}</NoticeBox>
@@ -153,62 +206,37 @@ function Archives({ version, busy, make }) {
           </button>
         </>
       ) : !data ? (
-        <div className="loading-box">
-          <Spinner label={t('repArchives')} />
+        <div className="skeleton-rows" role="progressbar" aria-label={t('repArchives')}>
+          <Skeleton height={92} />
+          <Skeleton height={56} />
         </div>
       ) : (
         <>
-          {data.nextFrom && (
-            <NoticeBox>
-              {t('repNextArchive', { from: f.day(data.nextFrom), to: f.day(data.nextTo), on: f.day(data.nextOn) })}
-            </NoticeBox>
-          )}
+          {data.nextFrom && <NextArchive data={data} today={today} />}
           {data.archives.length === 0 ? (
-            <div className="empty-card archive-empty">{t('repNoArchives')}</div>
+            <div className="empty">
+              <span className="chip">
+                <Icon name="summarize_outlined" size={24} />
+              </span>
+              <p>{t('repNoArchives')}</p>
+            </div>
           ) : (
-            <div className={`list-host archive-list${more.scroll}`}>
-              <table className="table list-table">
-                <thead>
-                  <tr>
-                    <th>{t('repPeriod')}</th>
-                    <th>{t('colPieces')}</th>
-                    <th>{t('anWorkValue')}</th>
-                    <th>{t('colPaid')}</th>
-                    <th>{t('repSavedOn')}</th>
-                    <th className="cell-end">{t('repFiles')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {more.items.map((a) => (
-                    <tr key={a.id}>
-                      <td>
-                        <b>
-                          {f.longDay(a.from)} – {f.longDay(a.to)}
-                        </b>
-                      </td>
-                      <td>{whole(a.pieces)}</td>
-                      <td>{peso(a.amount)}</td>
-                      <td>{peso(a.paid)}</td>
-                      <td>{f.date(a.createdAt)}</td>
-                      <td className="cell-end">{files(a)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <div className="list-cards">
-                {more.items.map((a) => (
-                  <div className="card list-card op-card" key={a.id}>
+            <ul className={`output-list archive-rows${more.scroll}`}>
+              {more.items.map((a) => (
+                <li key={a.id}>
+                  <div>
                     <b>
-                      {f.longDay(a.from)} – {f.longDay(a.to)}
+                      {f.short(a.from)} – {f.longDay(a.to)}
                     </b>
                     <span className="small muted">
-                      {t('piecesCount', { count: whole(a.pieces) })} · {peso(a.amount)}
+                      {t('piecesCount', { count: whole(a.pieces) })} · {peso(a.amount)} ·{' '}
+                      {t('anPaidPeriod', { amount: peso(a.paid) })}
                     </span>
-                    {files(a)}
                   </div>
-                ))}
-              </div>
-            </div>
+                  {files(a)}
+                </li>
+              ))}
+            </ul>
           )}
           {more.button}
         </>

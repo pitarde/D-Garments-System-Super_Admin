@@ -1,5 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { useT } from '../i18n/index.jsx';
+import { initials } from '../lib/models.js';
+import { useScrollLock } from '../lib/scrollLock.js';
+import { Icon } from './icons.jsx';
 
 // ----------------------------------------------------------------- messages
 
@@ -21,14 +24,135 @@ export function Spinner({ light = false, label }) {
   return <span className={`spinner${light ? ' spinner-light' : ''}`} role="progressbar" aria-label={label} />;
 }
 
-/** Name initials in a cream circle (tables and cards, as in GPT's draft). */
-export function Initials({ name }) {
-  const parts = (name ?? '').trim().split(/\s+/).filter(Boolean);
-  const text = parts.slice(0, 2).map((p) => p[0].toUpperCase()).join('');
+/** Grey blocks in the shape of what is coming (they show only after 0.2 s). */
+export function Skeleton({ height, width }) {
+  return <span className="skeleton" style={{ height, width }} aria-hidden="true" />;
+}
+
+/** A search box with an icon; the label is for screen readers only. */
+export function SearchBox({ label, value, onChange, maxLength, placeholder }) {
+  const near = maxLength && value.length >= Math.floor(maxLength * 0.8);
   return (
-    <span className="initials" aria-hidden="true">
-      {text}
+    <div className="search-box">
+      <Icon name="search" size={20} />
+      <input
+        className="input"
+        type="search"
+        aria-label={label}
+        value={value}
+        maxLength={maxLength}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      {near && (
+        <span className={`counter${value.length >= maxLength ? ' counter-full' : ''}`}>
+          {value.length}/{maxLength}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Headline numbers with an icon: [{ icon, label, value, note }]; the first
+ * one is the most important (navy). Until `ready` they are grey shapes.
+ */
+export function KpiCards({ label, items, ready }) {
+  return (
+    <section className="kpis" aria-label={label} aria-busy={!ready}>
+      {items.map((x) => (
+        <div className="kpi" key={x.label}>
+          <span className="kpi-label">
+            <span className="chip">
+              <Icon name={x.icon} size={20} />
+            </span>
+            {x.label}
+          </span>
+          {ready ? (
+            <>
+              <b className="kpi-value">{x.value}</b>
+              {x.note && <span className="kpi-note">{x.note}</span>}
+            </>
+          ) : (
+            <Skeleton height={32} width="70%" />
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/**
+ * "↑ 20%": a change in percent. Down is amber only when it is a `warn`ing
+ * (default: every drop); otherwise it is plain.
+ */
+export function DeltaPill({ pct, warn = pct < 0 }) {
+  const t = useT();
+  const tone = warn ? 'delta-down' : pct > 0 ? 'delta-up' : 'delta-flat';
+  return (
+    <span className={`delta ${tone}`}>
+      {pct !== 0 && <Icon name={pct > 0 ? 'arrow_upward' : 'arrow_downward'} size={14} />}
+      <span>{Math.abs(pct)}%</span>
+      {pct !== 0 && <span className="visually-hidden">{t(pct > 0 ? 'ovMore' : 'ovLess')}</span>}
     </span>
+  );
+}
+
+/** Round initials, name and a line under it: the Gmail or the job role. */
+export function Person({ name, email }) {
+  return (
+    <span className="person">
+      <span className="avatar" aria-hidden="true">
+        {initials(name)}
+      </span>
+      <span className="person-text">
+        <b className="ellipsis">{name}</b>
+        <span className="ellipsis">{email}</span>
+      </span>
+    </span>
+  );
+}
+
+/** One of two or three choices side by side, in Ken's filter style. */
+export function ChoiceField({ label, value, onChange, options, error, disabled }) {
+  const id = useId();
+  return (
+    <fieldset className="field choice" disabled={disabled} aria-describedby={error ? `${id}-error` : undefined}>
+      <legend>{label}</legend>
+      <div className={`segmented${error ? ' segmented-error' : ''}`}>
+        {options.map(([v, text]) => (
+          <label className={`seg${v === value ? ' seg-on' : ''}`} key={v}>
+            <input
+              type="radio"
+              className="visually-hidden"
+              name={id}
+              value={v}
+              checked={v === value}
+              onChange={() => onChange(v)}
+            />
+            {text}
+          </label>
+        ))}
+      </div>
+      {error && (
+        <p className="field-error" id={`${id}-error`}>
+          {error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+/** An action as a row in a window (Access); red when it takes something away. */
+export function ActionRow({ icon, label, danger, disabled, onClick }) {
+  return (
+    <button type="button" className={`ov-row${danger ? ' row-danger' : ''}`} disabled={disabled} onClick={onClick}>
+      <span className="chip">
+        <Icon name={icon} size={20} />
+      </span>
+      <span className="ov-row-label">{label}</span>
+      <Icon name="chevron_right" size={20} className="ov-go" />
+    </button>
   );
 }
 
@@ -155,16 +279,23 @@ export function SelectField({ label, value, onChange, options, error, placeholde
 /**
  * A window over the page (max 560 px wide, the page behind is locked).
  * Esc closes it unless `busy`. Actions: Cancel left, main action right.
+ * `closeX` = an X at the top right instead of a Close button.
+ * `fixed` = always the same size, for lists of any length: only the list
+ * scrolls (Ken, 2026-12-24); `top` stays above it (the total).
+ * `fixed="small"` for lists that are usually short.
  */
-export function Dialog({ title, children, actions, onClose, busy = false, wide = false }) {
+export function Dialog({ title, children, actions, onClose, busy = false, wide = false, closeX = false, fixed = false, top }) {
+  const t = useT();
   const titleId = useId();
   const box = useRef(null);
+  // Where the focus was before the window opened (read before autoFocus).
+  const [previous] = useState(() => document.activeElement);
   useEffect(() => {
-    const previous = document.activeElement;
-    const first = box.current?.querySelector('[autofocus], input, textarea, select, button');
-    first?.focus();
+    if (!box.current?.contains(document.activeElement)) {
+      box.current?.querySelector('input, textarea, select, button')?.focus();
+    }
     return () => previous?.focus?.();
-  }, []);
+  }, [previous]);
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape' && !busy) onClose?.();
@@ -175,15 +306,23 @@ export function Dialog({ title, children, actions, onClose, busy = false, wide =
   return (
     <div className="overlay">
       <div
-        className={`dialog${wide ? ' dialog-wide' : ''}`}
+        className={`dialog${wide ? ' dialog-wide' : ''}${fixed ? ' dialog-fixed' : ''}${fixed === 'small' ? ' dialog-fixed-small' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         ref={box}
       >
-        <h2 id={titleId} className="dialog-title">
-          {title}
-        </h2>
+        <div className="dialog-head">
+          <h2 id={titleId} className="dialog-title">
+            {title}
+          </h2>
+          {closeX && (
+            <button type="button" className="icon-btn" aria-label={t('close')} disabled={busy} onClick={onClose}>
+              <Icon name="close" size={20} />
+            </button>
+          )}
+        </div>
+        {top}
         <div className="dialog-body">{children}</div>
         {actions && <div className="dialog-actions">{actions}</div>}
       </div>
@@ -194,8 +333,9 @@ export function Dialog({ title, children, actions, onClose, busy = false, wide =
 const DialogHostContext = createContext(null);
 
 /**
- * Lets any screen open a confirmation, the "shown once" password window or a
- * short message (toast) with one call.
+ * Lets any screen open a confirmation, another window or a
+ * short message (toast) with one call. While a window is open the page (and
+ * any window under it) stands still and can't be clicked or reached by Tab.
  */
 export function DialogHost({ children }) {
   const [stack, setStack] = useState([]);
@@ -214,6 +354,9 @@ export function DialogHost({ children }) {
     [],
   );
 
+  const covered = stack.length > 0;
+  useScrollLock(covered);
+
   const showToast = useCallback((text) => {
     setToast({ text, id: Date.now() });
   }, []);
@@ -225,9 +368,11 @@ export function DialogHost({ children }) {
 
   return (
     <DialogHostContext.Provider value={{ open, showToast }}>
-      {children}
-      {stack.map((d) => (
-        <div key={d.key}>{d.render(d.close)}</div>
+      <div inert={covered}>{children}</div>
+      {stack.map((d, i) => (
+        <div key={d.key} inert={i < stack.length - 1}>
+          {d.render(d.close)}
+        </div>
       ))}
       {toast && (
         <div className="toast" role="status" key={toast.id}>
@@ -273,17 +418,17 @@ export function useConfirm() {
 }
 
 /**
- * Shows a temporary password ONCE (Ken, 2026-12-17): large, selectable, with
- * a Copy button and whether the email went out. Not stored anywhere.
+ * After an account is made: how the person signs in the first time, and
+ * whether the email went out (Ken, 2026-12-24: no generated password).
  */
-export function usePasswordOnce() {
-  const { open, showToast } = useDialogs();
+export function useAccountCreated() {
+  const { open } = useDialogs();
   const t = useT();
   return useCallback(
-    ({ title, name, email, result }) =>
+    ({ name, email, emailSent }) =>
       open((close) => (
         <Dialog
-          title={title}
+          title={t('accountCreatedTitle')}
           onClose={() => close()}
           actions={
             <button type="button" className="btn btn-primary" onClick={() => close()}>
@@ -291,32 +436,13 @@ export function usePasswordOnce() {
             </button>
           }
         >
-          <p>{t('passwordFor', { name })}</p>
-          <div className="password-once">
-            <code data-testid="temporary-password">{result.password}</code>
-            <button
-              type="button"
-              className="btn btn-text"
-              aria-label={t('copy')}
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(result.password);
-                } catch {
-                  /* clipboard not allowed: the password stays selectable */
-                }
-                showToast(t('passwordCopied'));
-              }}
-            >
-              {t('copy')}
-            </button>
-          </div>
-          <NoticeBox kind={result.emailSent ? 'ok' : 'pending'}>
-            {result.emailSent ? t('passwordEmailed', { email }) : t('passwordNotEmailed')}
+          <p>{t('firstSignIn', { name, email })}</p>
+          <NoticeBox kind={emailSent ? 'ok' : 'pending'}>
+            {t(emailSent ? 'readyEmailSent' : 'readyEmailFailed')}
           </NoticeBox>
-          <p className="small muted">{t('passwordShownOnce')}</p>
         </Dialog>
       )),
-    [open, showToast, t],
+    [open, t],
   );
 }
 

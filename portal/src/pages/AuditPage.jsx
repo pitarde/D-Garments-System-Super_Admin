@@ -4,17 +4,26 @@ import { useClock, useLoad, useRepo } from '../lib/context.jsx';
 import { FieldLimits, peso } from '../lib/models.js';
 import { manilaDate, periodRange } from '../lib/oversight.js';
 import { mapPortalError } from '../lib/repository.js';
-import { Dialog, NoticeBox, SelectField, Spinner, StatusBadge, TextField, useDialogs, useMore } from '../components/ui.jsx';
+import { Dialog, NoticeBox, SearchBox, Skeleton, useDialogs, useMore } from '../components/ui.jsx';
+import { Icon } from '../components/icons.jsx';
 import { PageHead } from './Shell.jsx';
-import { PeriodFilter, useFormats } from './oversightParts.jsx';
+import { PeriodSelect, useFormats } from './oversightParts.jsx';
 
-const KINDS = ['output', 'payment', 'account', 'signup', 'catalog', 'price'];
+/** Every kind of change with its icon (the same ones as in the side bar). */
+const KINDS = {
+  output: 'edit_outlined',
+  payment: 'payments_outlined',
+  account: 'groups_outlined',
+  signup: 'how_to_reg_outlined',
+  catalog: 'checkroom_outlined',
+  price: 'price_change_outlined',
+};
 
 /**
  * Module 4 – Audit trail (Ken, 2026-12-21: everything): Dina's changes to
  * recorded output, payments and adjustments, accounts, sign-up requests, the
  * catalog and prices – who, what and when, newest first. Read only; the log
- * itself can never be changed.
+ * itself can never be changed. Since 2026-12-24 a list grouped by day.
  */
 export function AuditPage({ version }) {
   const { t } = useLanguage();
@@ -47,161 +56,178 @@ export function AuditPage({ version }) {
     open((close) => (
       <AuditDialog item={x} text={describe(x, roleNames)} actor={actorOf(x)} onClose={close} />
     ));
-  const kindBadge = (x) => <StatusBadge kind="info">{t(`auditKind_${x.kind}`)}</StatusBadge>;
+  // The rows on screen, grouped by their day in Manila (newest first).
+  const days = [];
+  for (const x of more.items) {
+    const date = manilaDate(x.at);
+    if (days.at(-1)?.date !== date) days.push({ date, items: [] });
+    days.at(-1).items.push(x);
+  }
+  const filtered = !!(kind || who || q);
 
   return (
     <div className="page">
-      <PageHead title={t('auditTitle')} subtitle={t('auditSubtitle')} />
-      <div className="filter-grid">
-        <div>
-          <TextField
-            label={t('search')}
-            value={query}
-            onChange={setQuery}
-            maxLength={FieldLimits.search}
-            placeholder={t('searchAuditHint')}
-          />
-        </div>
-          <PeriodFilter value={period} onChange={setPeriod} />
-          <SelectField
-            label={t('filterKind')}
-            value={kind}
-            onChange={setKind}
-            placeholder={t('all')}
-            options={KINDS.map((k) => [k, t(`auditKind_${k}`)])}
-          />
-          <SelectField
-            label={t('filterWho')}
-            value={who}
-            onChange={setWho}
-            placeholder={t('all')}
-            options={people.map((p) => [p, p])}
-          />
-      </div>
-      <p className="small muted">{t('auditCount', { count: shown.length })}</p>
-
-      {data.loading && !data.data ? (
-        <div className="loading-box">
-          <Spinner label={t('auditTitle')} />
-        </div>
-      ) : data.error ? (
-        <div>
-          <NoticeBox kind="error">{errorText(t, mapPortalError(data.error).error)}</NoticeBox>
-          <button type="button" className="btn btn-text" onClick={data.reload}>
-            {t('retry')}
-          </button>
-        </div>
-      ) : shown.length === 0 ? (
-        <div className="empty-card">{t('noAuditItems')}</div>
-      ) : (
-        <>
-        <div className={`list-host${more.scroll}`}>
-          <table className="table list-table">
-            <thead>
-              <tr>
-                <th>{t('colWhen')}</th>
-                <th>{t('colWho')}</th>
-                <th>{t('colKind')}</th>
-                <th>{t('colWhat')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {more.items.map((x) => {
-                const d = describe(x, roleNames);
-                return (
-                  <tr key={`${x.kind}-${x.id}`}>
-                    <td className="nowrap">
-                      <button type="button" className="link-btn" onClick={() => openItem(x)}>
-                        {f.stamp(x.at)}
-                      </button>
-                    </td>
-                    <td>{actorOf(x)}</td>
-                    <td>{kindBadge(x)}</td>
-                    <td>
-                      <b>{x.subject}</b>
-                      <span className="block">{d.title}</span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <div className="list-cards">
-            {more.items.map((x) => {
-              const d = describe(x, roleNames);
-              return (
-                <button type="button" className="card list-card" key={`${x.kind}-${x.id}`} onClick={() => openItem(x)}>
-                  <span className="card-top">
-                    <b>{x.subject}</b>
-                    {kindBadge(x)}
-                  </span>
-                  <span>{d.title}</span>
-                  <span className="small muted">
-                    {actorOf(x)} · {f.stamp(x.at)}
-                  </span>
-                </button>
-              );
-            })}
+      <PageHead
+        title={t('auditTitle')}
+        subtitle={from && to ? `${f.day(from)} – ${f.day(to)}` : undefined}
+        action={<PeriodSelect value={period} onChange={setPeriod} />}
+      />
+      <section className="ov-card list-section" aria-label={t('auditTitle')}>
+        <div className="list-bar">
+          <span className="feed-count" role="status">
+            {data.data && t('auditCount', { count: shown.length })}
+          </span>
+          <div className="list-tools feed-tools">
+            <select
+              className="input select"
+              aria-label={t('filterKind')}
+              value={kind ?? ''}
+              onChange={(e) => setKind(e.target.value || null)}
+            >
+              <option value="">{t('allKinds')}</option>
+              {Object.keys(KINDS).map((k) => (
+                <option key={k} value={k}>
+                  {t(`auditKind_${k}`)}
+                </option>
+              ))}
+            </select>
+            <select
+              className="input select"
+              aria-label={t('filterWho')}
+              value={who ?? ''}
+              onChange={(e) => setWho(e.target.value || null)}
+            >
+              <option value="">{t('everyone')}</option>
+              {people.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+            <SearchBox
+              label={t('search')}
+              value={query}
+              onChange={setQuery}
+              maxLength={FieldLimits.search}
+              placeholder={t('searchAuditHint')}
+            />
           </div>
         </div>
-        {more.button}
-        </>
-      )}
-      <p className="small muted">{t('auditNote')}</p>
+
+        {data.error ? (
+          <div>
+            <NoticeBox kind="error">{errorText(t, mapPortalError(data.error).error)}</NoticeBox>
+            <button type="button" className="btn btn-text" onClick={data.reload}>
+              {t('retry')}
+            </button>
+          </div>
+        ) : !data.data ? (
+          <div className="skeleton-rows" role="progressbar" aria-label={t('auditTitle')}>
+            {[1, 2, 3, 4, 5].map((x) => (
+              <Skeleton key={x} height={52} />
+            ))}
+          </div>
+        ) : shown.length === 0 ? (
+          <div className="empty">
+            <span className="chip">
+              <Icon name={filtered ? 'search' : 'fact_check_outlined'} size={24} />
+            </span>
+            <p>{filtered ? t('noMatches') : t('noAuditItems')}</p>
+            {filtered && (
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => {
+                  setKind(null);
+                  setWho(null);
+                  setQuery('');
+                }}
+              >
+                {t('clearFilters')}
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className={`list-host feed${more.scroll}`}>
+              {days.map((d) => (
+                <section key={d.date} aria-label={f.day(d.date)}>
+                  <h2 className="feed-day">
+                    {d.date === today ? `${t('today')} · ` : ''}
+                    {f.day(d.date)}
+                  </h2>
+                  {d.items.map((x) => (
+                    <button
+                      type="button"
+                      className="feed-row"
+                      key={`${x.kind}-${x.id}`}
+                      onClick={() => openItem(x)}
+                    >
+                      <KindChip kind={x.kind} />
+                      <span className="feed-text">
+                        <b>{x.subject}</b>
+                        <span>{describe(x, roleNames).title}</span>
+                      </span>
+                      <span className="feed-who">
+                        <span>{actorOf(x)}</span>
+                        <span>{f.time(x.at)}</span>
+                      </span>
+                      <Icon name="chevron_right" size={20} className="ov-go" />
+                    </button>
+                  ))}
+                </section>
+              ))}
+            </div>
+            {more.button}
+          </>
+        )}
+      </section>
+      <p className="kpi-foot">{t('auditNote')}</p>
     </div>
   );
 }
 
+function KindChip({ kind }) {
+  const { t } = useLanguage();
+  return (
+    <span className={`chip kind-${kind}`} title={t(`auditKind_${kind}`)}>
+      <Icon name={KINDS[kind] ?? 'history'} size={20} label={t(`auditKind_${kind}`)} />
+    </span>
+  );
+}
+
+/** One change: what and who, then every field before and after. */
 function AuditDialog({ item, text, actor, onClose }) {
   const { t } = useLanguage();
   const f = useFormats();
+  const list = text.details.length > 0;
+  const top = (
+    <div className="price-box audit-top">
+      <KindChip kind={item.kind} />
+      <span className="stack">
+        <b>{item.subject}</b>
+        <span>{text.title}</span>
+        <span className="small">
+          {actor} · {f.stamp(item.at)}
+        </span>
+      </span>
+    </div>
+  );
   return (
-    <Dialog
-      title={t(`auditKind_${item.kind}`)}
-      onClose={onClose}
-      actions={
-        <button type="button" className="btn btn-primary" onClick={onClose}>
-          {t('close')}
-        </button>
-      }
-    >
-      <dl className="detail-list">
-        <div className="detail-row">
-          <dt>{t('colWhen')}</dt>
-          <dd>{f.stamp(item.at)}</dd>
-        </div>
-        <div className="detail-row">
-          <dt>{t('colWho')}</dt>
-          <dd>{actor}</dd>
-        </div>
-        <div className="detail-row">
-          <dt>{t('colSubject')}</dt>
-          <dd>{item.subject}</dd>
-        </div>
-        <div className="detail-row">
-          <dt>{t('colWhat')}</dt>
-          <dd>{text.title}</dd>
-        </div>
-      </dl>
-      {text.details.length > 0 && (
-        <table className="table mini-table">
-          <thead>
-            <tr>
-              <th>{t('colField')}</th>
-              <th>{t('colBefore')}</th>
-              <th>{t('colAfter')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {text.details.map((d) => (
-              <tr key={d.field}>
-                <td>{d.field}</td>
-                <td>{d.before}</td>
-                <td>{d.after}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <Dialog closeX fixed="small" title={t(`auditKind_${item.kind}`)} onClose={() => onClose()} top={top}>
+      {list && (
+        <ul className="output-list audit-fields">
+          {text.details.map((d) => (
+            <li key={d.field}>
+              <span className="muted">{d.field}</span>
+              <span className="audit-values">
+                {item.action !== 'insert' && <span className="audit-before">{d.before}</span>}
+                {item.action !== 'insert' && item.action !== 'delete' && <span aria-label={t('changedTo')}>→</span>}
+                {item.action !== 'delete' && <b>{d.after}</b>}
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
     </Dialog>
   );

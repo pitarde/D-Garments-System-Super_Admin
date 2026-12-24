@@ -1,6 +1,5 @@
 import { useLanguage } from '../i18n/index.jsx';
 import { MANILA, manilaDate } from '../lib/oversight.js';
-import { SelectField, TextField } from '../components/ui.jsx';
 
 /** Date and time texts in the portal language, always Manila time. */
 export function useFormats() {
@@ -8,6 +7,7 @@ export function useFormats() {
   const locale = lang === 'fil' ? 'fil-PH' : 'en-PH';
   const day = new Intl.DateTimeFormat(locale, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
   const short = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' });
   const longDay = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: MANILA });
   const time = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZone: MANILA });
@@ -17,6 +17,8 @@ export function useFormats() {
     day: (iso) => day.format(new Date(`${iso}T00:00:00Z`)),
     /** "Dec 19" (chart) and "Dec 19, 2026" (files) for a business date. */
     short: (iso) => short.format(new Date(`${iso}T00:00:00Z`)),
+    /** "Sat". */
+    weekday: (iso) => weekday.format(new Date(`${iso}T00:00:00Z`)),
     longDay: (iso) => longDay.format(new Date(`${iso}T00:00:00Z`)),
     /** "2026-12-19" in Manila, for files. */
     iso: (d) => (d ? manilaDate(d) : ''),
@@ -26,42 +28,42 @@ export function useFormats() {
   };
 }
 
-/**
- * Period filter: This week (Mon–Sun) / Last week / This month / Last 30 days
- * / Custom (two dates). `value` = { period, from, to }.
- */
-export function PeriodFilter({ value, onChange }) {
+const periods = [
+  ['thisWeek', 'periodThisWeek'],
+  ['lastWeek', 'periodLastWeek'],
+  ['thisMonth', 'periodThisMonth'],
+  ['last30', 'periodLast30'],
+  ['custom', 'periodCustom'],
+];
+
+/** The same periods as one small box for the page head (redesign). */
+export function PeriodSelect({ value, onChange }) {
   const { t } = useLanguage();
   return (
-    <>
-      <SelectField
-        label={t('filterPeriod')}
+    <div className="period-select">
+      <select
+        className="input select"
+        aria-label={t('filterPeriod')}
         value={value.period}
-        onChange={(v) => onChange({ ...value, period: v ?? 'thisWeek' })}
-        options={[
-          ['thisWeek', t('periodThisWeek')],
-          ['lastWeek', t('periodLastWeek')],
-          ['thisMonth', t('periodThisMonth')],
-          ['last30', t('periodLast30')],
-          ['custom', t('periodCustom')],
-        ]}
-      />
-      {value.period === 'custom' && (
-        <>
-          <TextField
-            label={t('fromLabel')}
+        onChange={(e) => onChange({ ...value, period: e.target.value })}
+      >
+        {periods.map(([id, label]) => (
+          <option key={id} value={id}>
+            {t(label)}
+          </option>
+        ))}
+      </select>
+      {value.period === 'custom' &&
+        ['from', 'to'].map((k) => (
+          <input
+            key={k}
             type="date"
-            value={value.from}
-            onChange={(v) => onChange({ ...value, from: v })}
+            className="input"
+            aria-label={t(`${k}Label`)}
+            value={value[k]}
+            onChange={(e) => onChange({ ...value, [k]: e.target.value })}
           />
-          <TextField
-            label={t('toLabel')}
-            type="date"
-            value={value.to}
-            onChange={(v) => onChange({ ...value, to: v })}
-          />
-        </>
-      )}
-    </>
+        ))}
+    </div>
   );
 }

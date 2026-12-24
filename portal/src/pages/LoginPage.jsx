@@ -2,62 +2,73 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../auth/AuthProvider.jsx';
 import { useLanguage, errorText } from '../i18n/index.jsx';
 import { NoticeBox, Spinner, TextField } from '../components/ui.jsx';
+import { Icon } from '../components/icons.jsx';
 import { FieldLimits, PasswordRules, emailPattern } from '../lib/models.js';
 
+/** How long the slide takes (styles.css: .auth-enter, .auth-leave). */
+const SLIDE_MS = 360;
+
 /**
- * Super Admin sign-in, Forgot password and Set a new password, laid out like
- * GPT's "Portal Auth Redesign" draft (ChatGPT notes, 2026-12-17) without the
- * parts Ken removed (Today card, sign-in notes, footer, privacy note).
- * Sign in <-> Forgot password slide (forward from the right, back from the left).
+ * Super Admin sign-in, Forgot password and Set a new password (redesigned
+ * 2026-12-24): the brand on the left, the form on the right.
+ *
+ * Sign in <-> Forgot password is one SOLID slide without any fade (Ken,
+ * 2026-12-24): the old form is pushed out while the new one comes in right
+ * behind it, forward from the right, back from the left. The old form keeps
+ * what was typed until it is out of sight.
  */
 export function LoginPage({ recovery = false, initialError = null }) {
-  const { t } = useLanguage();
+  const { t, lang, setLang } = useLanguage();
   const [mode, setMode] = useState('signIn');
   const [leaving, setLeaving] = useState(null); // { mode, forward } while sliding
-  const [forward, setForward] = useState(true);
+  const [email, setEmail] = useState(''); // the same box on both forms
   const timer = useRef(null);
+  const stage = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const switchTo = (next) => {
-    const goingForward = next === 'forgot';
-    setForward(goingForward);
-    setLeaving({ mode, forward: goingForward });
+    setLeaving({ mode, forward: next === 'forgot' });
     setMode(next);
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => setLeaving(null), 300);
+    timer.current = setTimeout(() => {
+      setLeaving(null);
+      stage.current?.querySelector('.auth-view:not([inert]) h1')?.focus({ preventScroll: true });
+    }, SLIDE_MS);
   };
 
   const view = recovery ? 'recovery' : mode;
+  const views = leaving && !recovery && leaving.mode !== view ? [leaving.mode, view] : [view];
+  const slide = (v) => {
+    if (views.length === 1) return '';
+    if (v !== view) return ` auth-leave ${leaving.forward ? 'to-left' : 'to-right'}`;
+    return ` auth-enter ${leaving.forward ? 'from-right' : 'from-left'}`;
+  };
 
   return (
     <div className="auth-page">
-      <TopBar />
+      <Brand />
       <main className="auth-main">
-        <div className="auth-card">
-          <BrandPane />
-          <section className="auth-form-pane">
-            <div className="auth-form-stage">
-              {leaving && !recovery && (
-                <div
-                  className={`auth-view auth-leave ${leaving.forward ? 'to-left' : 'to-right'}`}
-                  aria-hidden="true"
-                  inert
-                >
-                  <AuthForm view={leaving.mode} onSwitch={() => {}} initialError={null} />
-                </div>
-              )}
-              <div
-                key={view}
-                className={`auth-view${leaving ? ` auth-enter ${forward ? 'from-right' : 'from-left'}` : ''}`}
-              >
-                <AuthForm
-                  view={view}
-                  onSwitch={switchTo}
-                  initialError={view === 'signIn' || view === 'recovery' ? initialError : null}
-                />
-              </div>
+        <button
+          type="button"
+          className="btn btn-outline auth-lang"
+          aria-label={t('languageLabel')}
+          onClick={() => setLang(lang === 'en' ? 'fil' : 'en')}
+        >
+          <Icon name="language" size={18} />
+          {lang === 'en' ? 'English' : 'Filipino'}
+        </button>
+        <div className="auth-stage" ref={stage}>
+          {views.map((v) => (
+            <div key={v} className={`auth-view${slide(v)}`} aria-hidden={v !== view || undefined} inert={v !== view}>
+              <AuthForm
+                view={v}
+                email={email}
+                setEmail={setEmail}
+                onSwitch={switchTo}
+                initialError={v === 'forgot' ? null : initialError}
+              />
             </div>
-          </section>
+          ))}
         </div>
       </main>
       <span className="visually-hidden" aria-live="polite">
@@ -67,48 +78,34 @@ export function LoginPage({ recovery = false, initialError = null }) {
   );
 }
 
-function TopBar() {
-  const { t, lang, setLang } = useLanguage();
-  return (
-    <header className="auth-top">
-      <div className="auth-brand">
-        <img src="/logo_mark.png" alt="" className="auth-brand-logo" />
-        <div>
-          <div className="auth-brand-name">{t('brandName')}</div>
-          <div className="auth-brand-sub">{t('portalSubtitle')}</div>
-        </div>
-      </div>
-      <button
-        type="button"
-        className="btn btn-outline btn-small"
-        aria-label={t('languageLabel')}
-        title={t('languageLabel')}
-        onClick={() => setLang(lang === 'en' ? 'fil' : 'en')}
-      >
-        {lang === 'en' ? 'EN · FIL' : 'FIL · EN'}
-      </button>
-    </header>
-  );
-}
-
-function BrandPane() {
+/** Navy side with the logo, one line about the portal and a sewn seam. */
+function Brand() {
   const { t } = useLanguage();
   return (
-    <section className="auth-brand-pane">
-      <div className="auth-logo-tile">
-        <img src="/logo_mark.png" alt={t('brandName')} />
+    <aside className="auth-brand">
+      <div className="auth-brand-top">
+        <span className="auth-logo">
+          <img src="/logo_mark.png" alt="" />
+        </span>
+        <span className="stack">
+          <b>{t('brandName')}</b>
+          <span>{t('portalSubtitle')}</span>
+        </span>
       </div>
-      <div className="eyebrow eyebrow-light">{t('brandEyebrow')}</div>
-      <h1 className="auth-brand-title">{t('brandTitle')}</h1>
-      <p className="auth-brand-copy">{t('brandCopy')}</p>
-    </section>
+      <p className="auth-tagline">{t('brandTitle')}</p>
+      <svg className="auth-seam" viewBox="0 0 600 420" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+        <path className="fold" d="M-20 250C120 170 240 330 380 250S560 120 640 170V440H-20Z" />
+        <path className="fold" d="M-20 330C130 260 260 400 400 325S560 230 640 260V440H-20Z" />
+        <path className="stitch" d="M-20 268C120 188 240 348 380 268S560 138 640 188" />
+        <path className="stitch stitch-gold" d="M-20 348C130 278 260 418 400 343S560 248 640 278" />
+      </svg>
+    </aside>
   );
 }
 
-function AuthForm({ view, onSwitch, initialError }) {
+function AuthForm({ view, email, setEmail, onSwitch, initialError }) {
   const { t } = useLanguage();
   const auth = useAuth();
-  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [password2, setPassword2] = useState('');
   const [show, setShow] = useState(false);
@@ -150,9 +147,8 @@ function AuthForm({ view, onSwitch, initialError }) {
     setError(err);
   };
 
-  const eyebrow = recovery || forgot ? t('accountRecovery') : t('secureAccess');
   const title = recovery ? t('newPasswordTitle') : forgot ? t('forgotTitle') : t('loginTitle');
-  const lead = recovery ? t('newPasswordBody') : forgot ? t('forgotBody') : t('loginBody');
+  const lead = recovery ? t('newPasswordBody') : forgot ? t('forgotBody') : null;
   const buttonLabel = recovery
     ? t('savePassword')
     : forgot
@@ -169,7 +165,7 @@ function AuthForm({ view, onSwitch, initialError }) {
 
   const rule = (ok, text) => (
     <li className={ok ? 'rule rule-ok' : 'rule'}>
-      <span aria-hidden="true">{ok ? '✓' : '○'}</span> {text}
+      <Icon name="check" size={18} /> {text}
     </li>
   );
 
@@ -182,12 +178,13 @@ function AuthForm({ view, onSwitch, initialError }) {
           disabled={busy}
           onClick={() => onSwitch('signIn')}
         >
-          ← {t('backToLogin')}
+          <Icon name="arrow_back" size={18} /> {t('backToLogin')}
         </button>
       )}
-      <div className="eyebrow">{eyebrow}</div>
-      <h2 className="auth-title">{title}</h2>
-      <p className="auth-lead">{lead}</p>
+      <h1 className="auth-title" tabIndex={-1}>
+        {title}
+      </h1>
+      {lead && <p className="auth-lead">{lead}</p>}
 
       {!recovery && (
         <TextField
@@ -198,7 +195,6 @@ function AuthForm({ view, onSwitch, initialError }) {
           maxLength={FieldLimits.email}
           placeholder={t('emailHint')}
           autoComplete={forgot ? 'email' : 'username'}
-          hint={forgot ? t('resetEmailHint') : undefined}
           error={errors.email}
         />
       )}
@@ -222,9 +218,7 @@ function AuthForm({ view, onSwitch, initialError }) {
           value={password}
           onChange={setPassword}
           maxLength={FieldLimits.password}
-          placeholder={t('passwordLabel')}
           autoComplete={recovery ? 'new-password' : 'current-password'}
-          hint={t('passwordHint12')}
           suffix={showToggle}
           error={errors.password}
         />

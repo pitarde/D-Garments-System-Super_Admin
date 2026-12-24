@@ -1,20 +1,24 @@
 import { useState } from 'react';
 import { niceMax } from '../lib/insights.js';
+import { useSeen } from '../lib/useSeen.js';
 
 /**
  * Bars over time, one colour (one series, so no legend). Point at a bar or
  * reach it with Tab to read its exact value; the page also offers the same
- * numbers as a table.
+ * numbers as a table. The bars grow from the bottom, left to right, when the
+ * chart first shows (styles.css, "graphs grow").
+ * `highlight` = the key of one bar shown in navy (today).
  * @param bars [{ key, label, short, value }]
  */
-export function BarChart({ bars, format, axisFormat = format, label, height = 190 }) {
+export function BarChart({ bars, format, axisFormat = format, label, height = 190, highlight }) {
   const [active, setActive] = useState(null);
+  const [seenRef, seen] = useSeen();
   const top = niceMax(Math.max(0, ...bars.map((b) => b.value)));
   // At most about 8 dates under the bars, so they never run together.
   const step = Math.max(1, Math.ceil(bars.length / 8));
   const shown = active == null ? null : bars[active];
   return (
-    <figure className="bar-chart" aria-label={label}>
+    <figure ref={seenRef} className={`bar-chart${seen ? '' : ' grow-wait'}`} aria-label={label}>
       <div className="bar-plot" style={{ height }}>
         {[1, 0.5, 0].map((p) => (
           <div className="bar-grid" key={p} style={{ bottom: `${p * 100}%` }}>
@@ -25,7 +29,7 @@ export function BarChart({ bars, format, axisFormat = format, label, height = 19
           {bars.map((b, i) => (
             <div
               key={b.key}
-              className={`bar-slot${active === i ? ' bar-slot-on' : ''}`}
+              className={`bar-slot${active === i || b.key === highlight ? ' bar-slot-on' : ''}`}
               tabIndex={0}
               role="img"
               aria-label={`${b.label}: ${format(b.value)}`}
@@ -33,7 +37,7 @@ export function BarChart({ bars, format, axisFormat = format, label, height = 19
               onFocus={() => setActive(i)}
               onBlur={() => setActive(null)}
             >
-              <span className="bar" style={{ height: `${(b.value / top) * 100}%` }} />
+              <span className="bar" style={{ height: `${(b.value / top) * 100}%`, '--at': i / bars.length }} />
             </div>
           ))}
           {shown && (

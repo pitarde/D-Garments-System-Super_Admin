@@ -6,12 +6,12 @@
 //   create_account   { full_name, email, mobile_no?, address?, role, worker_type?, job_role_id?,
 //                      payment_pref?, gcash_no? }   -> creates an Employee or Admin account
 //   delete_account   { profile_id }      -> deletes an account WITHOUT history
-//   reset_password   { profile_id }      -> new temporary password for an Employee/Admin
-// New accounts and reset_password get a TEMPORARY password (Ken, 2026-12-17):
-// it is emailed through Ken's Gmail (secrets GMAIL_USER and GMAIL_APP_PASSWORD;
-// skipped if not set), returned once so the portal can show it with a Copy
-// button, and the account is marked must_change_password – the app then makes
-// the person set their own password first. The old password stops working.
+// New accounts have no password that anyone knows (Ken, 2026-12-24): the person
+// signs in with Google and the app then makes them set their own password
+// (must_change_password). Later, "Forgot password" emails them a code. The
+// "account ready" email goes through Ken's Gmail (secrets GMAIL_USER and
+// GMAIL_APP_PASSWORD; skipped if not set) and has no password in it, which
+// also helps to keep it out of Spam.
 // The Supabase secret (service role) key exists only here, on the server.
 
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
@@ -61,8 +61,6 @@ Deno.serve(async (req) => {
         return json(200, await createAccount(asCaller, admin, body));
       case "delete_account":
         return json(200, await deleteAccount(asCaller, admin, String(body.profile_id ?? "")));
-      case "reset_password":
-        return json(200, await resetPassword(asCaller, admin, String(body.profile_id ?? "")));
       default:
         throw new Fail(400, "UNKNOWN_ACTION", "Unknown action.");
     }
@@ -86,30 +84,12 @@ async function requireSuperAdmin(asCaller: SupabaseClient) {
   }
 }
 
-// A temporary password that follows Ken's rule (12+ characters, a capital and
-// a special character): 14 characters, no look-alikes (0/O, 1/l/I), easy to
-// type on a phone.
-function temporaryPassword(): string {
-  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-  const lower = "abcdefghijkmnpqrstuvwxyz";
-  const digits = "23456789";
-  const special = "!@#$%*?";
-  const all = upper + lower + digits + special;
-  const pick = (set: string) => {
-    const n = new Uint32Array(1);
-    crypto.getRandomValues(n);
-    return set[n[0] % set.length];
-  };
-  const chars = [pick(upper), pick(lower), pick(digits), pick(special)];
-  while (chars.length < 14) chars.push(pick(all));
-  // Shuffle so the required kinds are not always in front.
-  for (let i = chars.length - 1; i > 0; i--) {
-    const n = new Uint32Array(1);
-    crypto.getRandomValues(n);
-    const j = n[0] % (i + 1);
-    [chars[i], chars[j]] = [chars[j], chars[i]];
-  }
-  return chars.join("");
+// A long random password that is never shown, emailed or stored. It replaces
+// any password already on the sign-in account, so nobody who made one earlier
+// with this Gmail can get in.
+function secretPassword(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return "Aa1!" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 60);
 }
 
 type NewAccount = {
@@ -143,10 +123,10 @@ function clean(a: Partial<NewAccount>): NewAccount {
   };
 }
 
-// Creates (or reuses) the sign-in account with a temporary password, and the
-// profile. Returns the profile id and the temporary password.
+// Creates (or reuses) the sign-in account and the profile. Returns the
+// profile id.
 async function registerPerson(asCaller: SupabaseClient, admin: SupabaseClient, p: NewAccount) {
-  const password = temporaryPassword();
+  const password = secretPassword();
   const { data: existing } = await asCaller.from("profiles").select("id").eq("email", p.email).maybeSingle();
   if (existing) throw new Fail(409, "ALREADY_REGISTERED", "This Gmail already has an account.");
 
@@ -187,7 +167,7 @@ async function registerPerson(asCaller: SupabaseClient, admin: SupabaseClient, p
     }
     throw new Fail(400, "PROFILE_INVALID", error.message);
   }
-  return { profileId: userId as string, password };
+  return userId as string;
 }
 
 // fullName: the name the Super Admin approved with – names must be unique
@@ -205,42 +185,19 @@ async function approveRequest(
   const person = clean({
     ...r, full_name: fullName?.trim() ? fullName : r.full_name, role: "employee", payment_pref: "cash",
   });
-  const { profileId, password } = await registerPerson(asCaller, admin, person);
+  const profileId = await registerPerson(asCaller, admin, person);
   const { error: upd } = await asCaller.from("registration_requests")
     .update({ status: "approved", profile_id: profileId, full_name: person.full_name }).eq("id", requestId);
   if (upd) console.error("request status update failed", upd);
-  const emailSent = await sendPasswordEmail(person.email, person.full_name, password, "new");
-  return { ok: true, profile_id: profileId, email_sent: emailSent, password };
+  const emailSent = await sendReadyEmail(person.email, person.full_name);
+  return { ok: true, profile_id: profileId, email_sent: emailSent };
 }
 
 async function createAccount(asCaller: SupabaseClient, admin: SupabaseClient, body: Partial<NewAccount>) {
   const person = clean(body);
-  const { profileId, password } = await registerPerson(asCaller, admin, person);
-  const emailSent = await sendPasswordEmail(person.email, person.full_name, password, "new");
-  return { ok: true, profile_id: profileId, email_sent: emailSent, password };
-}
-
-// "Generate password" in the portal: a new temporary password for an Employee
-// or Admin (e.g. they forgot theirs). The old password stops working at once.
-async function resetPassword(asCaller: SupabaseClient, admin: SupabaseClient, profileId: string) {
-  const { data: me } = await asCaller.auth.getUser();
-  if (me?.user?.id === profileId) {
-    throw new Fail(400, "CANNOT_RESET_SELF", "Change your own password with Forgot password on the sign-in page.");
-  }
-  const { data: p } = await asCaller.from("profiles")
-    .select("id, role, full_name, email").eq("id", profileId).maybeSingle();
-  if (!p) throw new Fail(404, "ACCOUNT_NOT_FOUND", "This account no longer exists.");
-  if (p.role === "super_admin") {
-    throw new Fail(400, "CANNOT_RESET_SUPER_ADMIN", "The Super Admin password cannot be changed here.");
-  }
-  const password = temporaryPassword();
-  const { error } = await admin.auth.admin.updateUserById(profileId, { password });
-  if (error) throw new Fail(500, "PASSWORD_SET_FAILED", error.message);
-  const { error: mark } = await admin.from("profiles")
-    .update({ must_change_password: true }).eq("id", profileId);
-  if (mark) console.error("must_change_password mark failed", mark);
-  const emailSent = await sendPasswordEmail(p.email, p.full_name, password, "reset");
-  return { ok: true, email_sent: emailSent, password };
+  const profileId = await registerPerson(asCaller, admin, person);
+  const emailSent = await sendReadyEmail(person.email, person.full_name);
+  return { ok: true, profile_id: profileId, email_sent: emailSent };
 }
 
 async function deleteAccount(asCaller: SupabaseClient, admin: SupabaseClient, profileId: string) {
@@ -266,16 +223,15 @@ async function deleteAccount(asCaller: SupabaseClient, admin: SupabaseClient, pr
   return { ok: true };
 }
 
-async function sendPasswordEmail(
-  to: string, name: string, password: string, kind: "new" | "reset",
-): Promise<boolean> {
+// Short, plain and without a password or link: what Gmail expects from a
+// person, not from a phishing email.
+async function sendReadyEmail(to: string, name: string): Promise<boolean> {
   const user = Deno.env.get("GMAIL_USER")?.trim();
   const pass = Deno.env.get("GMAIL_APP_PASSWORD")?.replace(/\s+/g, "");
   if (!user || !pass) {
     console.error("email skipped: GMAIL_USER or GMAIL_APP_PASSWORD secret is missing");
     return false;
   }
-  const isNew = kind === "new";
   try {
     const transport = nodemailer.createTransport({
       host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass },
@@ -283,41 +239,22 @@ async function sendPasswordEmail(
     const info = await transport.sendMail({
       from: `Dina's Garments <${user}>`,
       to,
-      subject: isNew
-        ? "Your Dina's Garments account is ready / Handa na ang iyong account"
-        : "Your new Dina's Garments password / Ang bago mong password",
+      subject: "Your Dina's Garments account is ready",
       text:
 `Hi ${name},
 
-${isNew ? "Your Dina's Garments account is ready." : "The Super Admin made a new password for your Dina's Garments account. Your old password no longer works."}
+Your Dina's Garments account is ready.
+Open the app, tap the round Google button and choose this Gmail. The app will guide you from there.
 
-Sign in to the Dina's Garments app with:
-  Email: ${to}
-  Temporary password: ${password}
+Handa na ang iyong account sa Dina's Garments.
+Buksan ang app, pindutin ang bilog na Google button at piliin ang Gmail na ito. Gagabayan ka ng app pagkatapos.
 
-The app will ask you to make your own password right after you sign in. After that, this temporary password stops working.
-You can also tap "Sign in with Google" and choose this Gmail.
-Do not share this email with anyone.
-
----
-
-Kumusta ${name},
-
-${isNew ? "Handa na ang iyong account sa Dina's Garments." : "Gumawa ang Super Admin ng bagong password para sa iyong account sa Dina's Garments. Hindi na gumagana ang dati mong password."}
-
-Mag-sign in sa Dina's Garments app gamit ang:
-  Email: ${to}
-  Pansamantalang password: ${password}
-
-Hihilingin ng app na gumawa ka ng sarili mong password pagka-sign in mo. Pagkatapos noon, hindi na gagana ang pansamantalang password na ito.
-Puwede ka ring pumindot ng "Mag-sign in gamit ang Google" at piliin ang Gmail na ito.
-Huwag ibahagi ang email na ito kaninuman.
+Dina's Garments
 `,
     });
     // Logged every time so a missing email can be traced (Ken, 2026-12-17).
-    // Never log the password itself.
     console.log("email sent", JSON.stringify({
-      kind, to, accepted: info.accepted, rejected: info.rejected,
+      to, accepted: info.accepted, rejected: info.rejected,
       response: info.response, messageId: info.messageId,
     }));
     if ((info.rejected ?? []).length > 0) return false;

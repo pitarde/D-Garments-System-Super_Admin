@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../App.jsx';
+import { PortalError, PortalException } from '../lib/models.js';
 import { parseStartupLink } from '../lib/startupLink.js';
 import { NOW, called, createFakeRepo } from './fakeRepo.js';
 
@@ -69,6 +70,7 @@ test('Forgot password: neutral message, button says the link was sent, back to s
   expect(await screen.findByRole('heading', { name: 'Reset your password' })).toBeInTheDocument();
   // The sign-in form slides away first (0.3 s).
   await waitFor(() => expect(document.querySelector('.auth-leave')).toBeNull());
+  expect(screen.getByRole('heading', { name: 'Reset your password' })).toHaveFocus();
   await user.type(screen.getByLabelText('Email address'), 'ken@example.com');
   await user.click(screen.getByRole('button', { name: 'Send reset link' }));
   expect(await screen.findByText(/If an eligible account matches this email/)).toBeInTheDocument();
@@ -80,14 +82,32 @@ test('Forgot password: neutral message, button says the link was sent, back to s
 
 test('Sign in <-> Forgot password slide: from the right, then back from the left', async () => {
   const { user } = renderPortal();
+  await user.type(await screen.findByLabelText('Email address'), 'ken@example.com');
+  await user.type(screen.getByLabelText('Password'), 'typed');
   await user.click(await screen.findByRole('button', { name: 'Forgot password?' }));
   const entering = screen.getByRole('heading', { name: 'Reset your password' }).closest('.auth-view');
   expect(entering).toHaveClass('auth-enter', 'from-right');
+  // The old form is pushed out the other way, with what was typed still in it.
+  const old = document.querySelector('.auth-leave');
+  expect(old).toHaveClass('to-left');
+  expect(old).toHaveAttribute('inert');
+  expect(old.querySelector('input[type="password"]')).toHaveValue('typed');
+  expect(screen.getByLabelText('Email address', { selector: '.auth-enter input' })).toHaveValue('ken@example.com');
   await user.click(screen.getByRole('button', { name: /Back to sign in/ }));
   const back = (await screen.findAllByText('Sign in to your portal'))
     .map((el) => el.closest('.auth-view'))
     .find((v) => !v.classList.contains('auth-leave'));
   expect(back).toHaveClass('auth-enter', 'from-left');
+});
+
+test('The slide is solid: its styles never fade (Ken, 2026-12-24)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r/g, '');
+  for (const name of ['from-right', 'from-left', 'to-left', 'to-right']) {
+    const rule = css.match(new RegExp(`@keyframes ${name} \\{[\\s\\S]*?\\n\\}`))[0];
+    expect(rule).toMatch(/translateX\(-?100%\)/);
+    expect(rule).not.toMatch(/opacity/);
+  }
 });
 
 test('Opening the reset email link shows "Set a new password"; the rule is enforced', async () => {
@@ -136,7 +156,7 @@ test('Language switch: English <-> Filipino', async () => {
 
 // ---------------------------------------------------------- sign-up requests
 
-test('Approve shows the temporary password once, with Copy and the email status', async () => {
+test('Approve tells how the person signs in and that the email was sent', async () => {
   const { repo, user } = await signedIn();
   await openTab(user, 'Sign-up requests');
   const table = await screen.findByRole('table');
@@ -145,12 +165,11 @@ test('Approve shows the temporary password once, with Copy and the email status'
   await user.click(within(table).getByRole('button', { name: 'Review' }));
   await user.click(screen.getByRole('button', { name: 'Approve and register' }));
   const dialog = await screen.findByRole('dialog', { name: 'Account created' });
-  expect(within(dialog).getByTestId('temporary-password')).toHaveTextContent('Temp-Pass2345');
-  expect(within(dialog).getByRole('button', { name: 'Copy' })).toBeInTheDocument();
-  expect(within(dialog).getByText(/also emailed to ana@gmail.com/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/signs in with Google using ana@gmail.com/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/An email was sent/)).toBeInTheDocument();
   expect(repo.approvedName).toBe('Ana Santos');
   await user.click(within(dialog).getByRole('button', { name: 'Done' }));
-  await waitFor(() => expect(screen.queryByText('Temp-Pass2345')).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
 test('Names stay unique: a taken name shows under the name; edit it and approve', async () => {
@@ -165,6 +184,44 @@ test('Names stay unique: a taken name shows under the name; edit it and approve'
   await user.click(screen.getByRole('button', { name: 'Approve and register' }));
   await screen.findByRole('dialog', { name: 'Account created' });
   expect(repo.approvedName).toBe('Ana L. Santos'); // spaces tidied
+});
+
+test('Requests: the tabs count, Declined shows the reason, a search can be cleared', async () => {
+  const { user } = await signedIn();
+  await openTab(user, 'Sign-up requests');
+  const table = await screen.findByRole('table');
+  expect(screen.getByRole('tab', { name: 'Pending 1' })).toHaveAttribute('aria-selected', 'true');
+  const ana = within(table).getByText('Ana Santos').closest('tr');
+  expect(within(ana).getByText('ana@gmail.com')).toBeInTheDocument();
+  expect(within(ana).getByText('Today')).toHaveAttribute('title', 'Dec 20, 2026');
+  await user.type(screen.getByLabelText('Search'), 'nobody');
+  expect(screen.getByText('Nothing matches your search.')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Clear search' }));
+  expect(within(screen.getByRole('table')).getByText('Ana Santos')).toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: 'Declined 1' }));
+  expect(within(screen.getByRole('table')).getByText('Wrong job role')).toBeInTheDocument();
+});
+
+test('A window keeps the focus: the page behind is locked until the last one closes', async () => {
+  const { user } = await signedIn();
+  const page = document.documentElement;
+  await openTab(user, 'Sign-up requests');
+  const review = within(await screen.findByRole('table')).getByRole('button', { name: 'Review' });
+  const behind = review.closest('[inert]') ?? document.querySelector('.shell').parentElement;
+  expect(page.style.overflow).toBe('');
+  await user.click(review);
+  expect(page.style.overflow).toBe('hidden');
+  expect(behind).toHaveAttribute('inert');
+  await user.click(screen.getByRole('button', { name: 'Decline' })); // a second window on top
+  const first = screen.getByText('Review sign-up request').closest('[inert]');
+  expect(first).not.toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(page.style.overflow).toBe('hidden'); // the first one is still open
+  expect(first).not.toHaveAttribute('inert');
+  await user.click(screen.getByRole('button', { name: 'Close' }));
+  expect(page.style.overflow).toBe('');
+  expect(behind).not.toHaveAttribute('inert');
+  await waitFor(() => expect(review).toHaveFocus());
 });
 
 test('Decline needs a reason', async () => {
@@ -201,15 +258,23 @@ test('Accounts: 15-day flag and filters', async () => {
   const joel = within(table).getByText('Joel Lim').closest('tr');
   expect(within(joel).getByText('Logged out · 15+ days')).toBeInTheDocument();
   expect(within(joel).getByText('20 days ago')).toBeInTheDocument();
+  // Everybody once, without the Super Admin.
+  for (const name of ['All 3', 'In use 1', 'Unused 15+ days 1', 'Deactivated 1']) {
+    expect(screen.getByRole('tab', { name })).toBeInTheDocument();
+  }
+  expect(within(table).queryByText('Ken Pitarde')).toBeNull();
 
-  await user.selectOptions(screen.getByLabelText('Status'), 'flagged');
+  await user.click(screen.getByRole('tab', { name: /Unused/ }));
   expect(within(screen.getByRole('table')).getByText('Joel Lim')).toBeInTheDocument();
   expect(within(screen.getByRole('table')).queryByText('Maria Reyes')).toBeNull();
 
-  await user.selectOptions(screen.getByLabelText('Status'), 'all');
-  await user.selectOptions(screen.getByLabelText('Role'), 'admin');
+  await user.click(screen.getByRole('tab', { name: /All/ }));
+  await user.selectOptions(screen.getByLabelText('Who'), 'admin');
   expect(within(screen.getByRole('table')).getByText('Dina')).toBeInTheDocument();
   expect(within(screen.getByRole('table')).queryByText('Joel Lim')).toBeNull();
+  await user.click(screen.getByRole('tab', { name: /In use/ })); // no Admin in use
+  await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+  expect(within(screen.getByRole('table')).getByText('Maria Reyes')).toBeInTheDocument();
 });
 
 test('Delete is refused for an account with history; Deactivate instead', async () => {
@@ -225,37 +290,116 @@ test('Delete is refused for an account with history; Deactivate instead', async 
   await waitFor(() => expect(called(repo, 'setActive')).toEqual([['setActive', 'm', false]]));
 });
 
-test('Create an Admin: employee-only fields are hidden; the password is shown once', async () => {
+test('Create an Admin: employee-only fields are hidden; no password is shown', async () => {
   const { repo, user } = await signedIn();
   await openTab(user, 'Accounts');
   await user.click(await screen.findByRole('button', { name: /Add account/ }));
   const dialog = screen.getByRole('dialog', { name: 'Create account' });
-  await user.type(within(dialog).getByLabelText('Full name (username)'), 'Dina Santos');
+  await user.click(within(dialog).getByRole('button', { name: 'Next' })); // needs a name and a Gmail
+  expect(within(dialog).getByText('Step 1 of 2 ·', { exact: false })).toBeInTheDocument();
+  expect(within(dialog).getAllByText('Please fill this in.')).toHaveLength(2);
+  await user.type(within(dialog).getByLabelText('Full name'), 'Dina Santos');
   await user.type(within(dialog).getByLabelText('Gmail address'), 'Dina.S@gmail.com');
-  await user.selectOptions(within(dialog).getByLabelText('Role'), 'admin');
-  expect(within(dialog).getByText('Worker type and job role are for employees only.')).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Next' }));
+  expect(within(dialog).getByLabelText('Job role')).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('radio', { name: 'GCash' })); // no number typed
+  await user.click(within(dialog).getByRole('radio', { name: 'Admin' }));
+  expect(within(dialog).queryByRole('radio', { name: 'Inside' })).toBeNull();
+  expect(within(dialog).queryByRole('radio', { name: 'GCash' })).toBeNull(); // not paid here
+  await user.click(within(dialog).getByRole('button', { name: 'Back' })); // keeps what was typed
+  expect(within(dialog).getByLabelText('Full name')).toHaveValue('Dina Santos');
+  await user.click(within(dialog).getByRole('button', { name: 'Next' }));
   expect(within(dialog).queryByLabelText('Job role')).toBeNull();
   await user.click(within(dialog).getByRole('button', { name: 'Create account' }));
   const once = await screen.findByRole('dialog', { name: 'Account created' });
-  expect(within(once).getByTestId('temporary-password')).toHaveTextContent('Temp-Pass2345');
+  expect(within(once).getByText(/using dina.s@gmail.com/)).toBeInTheDocument();
   const input = called(repo, 'create')[0][1];
   expect(input.email).toBe('dina.s@gmail.com');
   expect(input.role).toBe('admin');
+  expect(input.paymentMethod).toBe('cash');
+  expect(input.gcashNo).toBeNull();
 });
 
-test('Generate new password: asks first, then shows it once (email failed note)', async () => {
-  const { repo, user } = await signedIn({ resetEmailSent: false });
+test('A waiting payment request locks the role and job role, nothing else', async () => {
+  const { repo, user } = await signedIn();
+  repo.people.find((p) => p.fullName === 'Maria Reyes').requestWaiting = true;
+  await openTab(user, 'Accounts');
+  const table = await screen.findByRole('table');
+  await user.click(within(within(table).getByText('Maria Reyes').closest('tr')).getByRole('button', { name: 'Edit' }));
+  expect(screen.getByText(/payment request waiting/)).toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: 'Admin' })).toBeDisabled();
+  expect(screen.getByLabelText('Job role')).toBeDisabled();
+  expect(screen.getByRole('radio', { name: 'Outside' })).toBeEnabled();
+  await user.type(screen.getByLabelText(/Address/), ' 5');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(called(repo, 'update')).toHaveLength(1));
+  expect(called(repo, 'update')[0][2]).toMatchObject({ role: 'employee', jobRoleId: 'r1' });
+  // Someone without a waiting request is not locked.
+  await user.click(within(within(screen.getByRole('table')).getByText('Joel Lim').closest('tr')).getByRole('button', { name: 'Edit' }));
+  expect(screen.queryByText(/payment request waiting/)).toBeNull();
+  expect(screen.getByLabelText('Job role')).toBeEnabled();
+});
+
+test('A request sent while the window is open: the refusal is explained', async () => {
+  const { user } = await signedIn({
+    updateAccount: async () => {
+      throw new PortalException(PortalError.requestWaiting);
+    },
+  });
+  await openTab(user, 'Accounts');
+  const table = await screen.findByRole('table');
+  await user.click(within(within(table).getByText('Maria Reyes').closest('tr')).getByRole('button', { name: 'Edit' }));
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(await screen.findByText(/payment request waiting/)).toBeInTheDocument();
+});
+
+test('Editing an Admin shows no payment method and keeps what was saved', async () => {
+  const { repo, user } = await signedIn();
+  Object.assign(repo.people.find((p) => p.fullName === 'Dina'), { paymentMethod: 'gcash', gcashNo: '0917 000 1111' });
+  await openTab(user, 'Accounts');
+  const dina = within(await screen.findByRole('table')).getByText('Dina').closest('tr');
+  await user.click(within(dina).getByRole('button', { name: 'Edit' }));
+  expect(screen.queryByRole('radio', { name: 'GCash' })).toBeNull();
+  expect(screen.queryByLabelText('GCash number')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(called(repo, 'update')).toHaveLength(1));
+  expect(called(repo, 'update')[0][2]).toMatchObject({ paymentMethod: 'gcash', gcashNo: '0917 000 1111' });
+});
+
+test('Create an employee: a taken name goes back to step 1, where the name is', async () => {
+  const { user } = await signedIn({
+    createAccount: async () => {
+      throw new PortalException(PortalError.nameTaken);
+    },
+  });
+  await openTab(user, 'Accounts');
+  await user.click(await screen.findByRole('button', { name: /Add account/ }));
+  const dialog = screen.getByRole('dialog', { name: 'Create account' });
+  await user.type(within(dialog).getByLabelText('Full name'), 'Maria Reyes');
+  await user.type(within(dialog).getByLabelText('Gmail address'), 'maria2@gmail.com');
+  await user.click(within(dialog).getByRole('button', { name: 'Next' }));
+  await user.click(within(dialog).getByRole('button', { name: 'Create account' })); // work is missing
+  expect(within(dialog).getAllByText('Please fill this in.')).toHaveLength(2);
+  await user.click(within(dialog).getByRole('radio', { name: 'Inside' }));
+  await user.selectOptions(within(dialog).getByLabelText('Job role'), 'Sewer');
+  await user.click(within(dialog).getByRole('button', { name: 'Create account' }));
+  expect(await within(dialog).findByText(/Another account already has exactly this name/)).toBeInTheDocument();
+  expect(within(dialog).getByLabelText('Full name')).toHaveValue('Maria Reyes');
+});
+
+test('An account has no generated password any more; a failed email says so', async () => {
+  const { user } = await signedIn({ emailSent: false });
   await openTab(user, 'Accounts');
   const maria = within(await screen.findByRole('table')).getByText('Maria Reyes').closest('tr');
   await user.click(within(maria).getByRole('button', { name: 'Edit' }));
-  await user.click(screen.getByRole('button', { name: 'Generate new password' }));
-  const confirm = await screen.findByRole('dialog', { name: 'Generate a new password?' });
-  expect(within(confirm).getByText(/current password stops working right away/)).toBeInTheDocument();
-  await user.click(within(confirm).getByRole('button', { name: 'Generate new password' }));
-  const once = await screen.findByRole('dialog', { name: 'New password made' });
-  expect(within(once).getByTestId('temporary-password')).toHaveTextContent('New-Pass6789?');
-  expect(within(once).getByText(/could not be sent/)).toBeInTheDocument();
-  expect(called(repo, 'resetPassword')).toEqual([['resetPassword', 'm']]);
+  expect(screen.getByRole('button', { name: 'Deactivate' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /password/i })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Close' }));
+  await openTab(user, 'Sign-up requests');
+  await user.click(within(await screen.findByRole('table')).getByRole('button', { name: 'Review' }));
+  await user.click(screen.getByRole('button', { name: 'Approve and register' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Account created' });
+  expect(within(dialog).getByText(/could not be sent/)).toBeInTheDocument();
 });
 
 test('Text boxes stop at their limit (search 60) and show the counter at the limit', async () => {

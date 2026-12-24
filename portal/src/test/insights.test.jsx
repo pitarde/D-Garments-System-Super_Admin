@@ -48,8 +48,10 @@ test('Chart: a bar per day, a bar per week over 31 days; a round axis', () => {
 
 test('Analytics: numbers against the period before, prediction, suggestions, low mark, checks', async () => {
   const { repo, user } = await openPage('Analytics');
-  expect(called(repo, 'analytics')[0]).toEqual(['analytics', '2026-12-14', '2026-12-20']);
-  expect(await screen.findAllByText('20% more than before')).toHaveLength(2); // value and pieces
+  await waitFor(() => expect(called(repo, 'analytics')[0]).toEqual(['analytics', '2026-12-14', '2026-12-20']));
+  expect(await within(document.querySelector('.kpis')).findAllByText('20%')).toHaveLength(2); // value and pieces
+  expect(screen.getByText(/Before = Mon, Dec 7 – Sun, Dec 13/)).toBeInTheDocument();
+  expect(screen.getByText('+₱40.00')).toBeInTheDocument(); // why it changed
   expect(screen.getByText('About ₱210.00')).toBeInTheDocument();
   expect(screen.getByText(/20% below their usual per day/)).toBeInTheDocument();
   expect(within(document.querySelector('table.list-table')).getByText('Low')).toBeInTheDocument();
@@ -60,6 +62,28 @@ test('Analytics: numbers against the period before, prediction, suggestions, low
   await waitFor(() => expect(called(repo, 'analytics').at(-1)).toEqual(['analytics', '2026-12-07', '2026-12-13']));
   await user.click(screen.getByRole('button', { name: /^Open: Set the price of Polo Jack/ }));
   expect(document.querySelector('.side-item-on')).toHaveTextContent('Catalog');
+});
+
+test('Analytics: choose a style to see its operations, with and without output (Ken)', async () => {
+  const { repo, user } = await openPage('Analytics');
+  const part = await screen.findByRole('region', { name: 'Output per operation' });
+  const choose = await within(part).findByLabelText('Choose a style');
+  await waitFor(() => expect(called(repo, 'styleTotals')[0]).toEqual(['styleTotals', '2026-12-14', '2026-12-20']));
+  const names = () => [...part.querySelectorAll('.op-bars .item-name b')].map((b) => b.textContent);
+  // Starts on the style with the most pieces.
+  expect(choose).toHaveValue('Polo Straight');
+  expect([...choose.options].map((o) => o.value)).toEqual(['Blouse', 'Polo Jack', 'Polo Straight']);
+  expect(names()).toEqual(['Pocket', 'Trim']);
+  expect(within(part).getByText('Behind')).toBeInTheDocument();
+  expect(within(part).getByText('Collar Prep to Body').closest('.idle')).not.toBeNull();
+  await user.selectOptions(choose, 'Polo Jack');
+  expect(names()).toEqual(['Hemming']);
+  expect(within(part).getAllByText(/Pending/).length).toBeGreaterThan(0); // no price: never ₱0.00
+  expect(within(part).queryByText(/₱0.00/)).toBeNull();
+  expect(part.querySelector('.idle')).toBeNull();
+  await user.selectOptions(choose, 'Blouse');
+  expect(names()).toEqual([]);
+  expect(within(part).getByText('Sew Collar')).toBeInTheDocument();
 });
 
 test('Analytics: "not enough data yet" below 2 full weeks', async () => {
@@ -102,7 +126,10 @@ test('Reports: download a period, and an automatic archive with its own dates', 
   const { repo, user } = await openPage('Reports');
   await user.click(await screen.findByRole('button', { name: 'Download PDF' }));
   await waitFor(() => expect(names).toEqual(['Dinas-Garments-Report-2026-12-14-to-2026-12-20.pdf']));
-  expect(await screen.findByText(/Next archive: Mon, Dec 14 to Sun, Jan 3, saved on Mon, Jan 4/)).toBeInTheDocument();
+  expect(await screen.findByText('Mon, Dec 14 – Sun, Jan 3 · saved on Mon, Jan 4')).toBeInTheDocument();
+  expect(screen.getByText('Day 7 of 21')).toBeInTheDocument();
+  const inFile = screen.getByRole('region', { name: 'In this report' });
+  expect(within(inFile).getByText('Output lines').nextSibling).toHaveTextContent('2');
   await waitFor(() => expect(screen.getAllByRole('button', { name: /^PDF of/ })[0]).toBeEnabled());
   await user.click(screen.getAllByRole('button', { name: /^PDF of/ })[0]);
   await waitFor(() => expect(names[1]).toBe('Dinas-Garments-Archive-2026-11-23-to-2026-12-13.pdf'));

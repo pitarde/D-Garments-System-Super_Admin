@@ -76,6 +76,20 @@ export function analyticsFromJson(j) {
   };
 }
 
+/**
+ * style_snapshot(): every style of the catalog, A–Z, with its totals and
+ * `idle` = its operations without output in the period.
+ */
+export const stylesFromJson = (rows) =>
+  (rows ?? []).map((s) => ({
+    name: s.style,
+    pieces: num(s.pieces),
+    amount: num(s.amount),
+    workers: num(s.workers),
+    unpriced: num(s.unpriced),
+    idle: s.idle ?? [],
+  }));
+
 /** Change in % against the period before; null when there was nothing. */
 export const changePct = (now, before) => (before > 0 ? Math.round((now / before - 1) * 100) : null);
 

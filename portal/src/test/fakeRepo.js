@@ -1,6 +1,6 @@
 import { PortalError, PortalException, Role, catalogFromJson } from '../lib/models.js';
 import { auditFromJson, warningsFromJson, workPayFromJson } from '../lib/oversight.js';
-import { analyticsFromJson, archivesFromJson, reportFromJson } from '../lib/insights.js';
+import { analyticsFromJson, archivesFromJson, reportFromJson, stylesFromJson } from '../lib/insights.js';
 
 export const NOW = new Date(2026, 11, 20, 9);
 const daysAgo = (n) => new Date(NOW.getTime() - n * 24 * 60 * 60 * 1000);
@@ -18,7 +18,7 @@ export function createFakeRepo(overrides = {}) {
     approvedName: null,
     takenNames: new Set(['ken pitarde']),
     deleteHasHistory: true,
-    resetEmailSent: true,
+    emailSent: true,
     me: async () => repo.meAccount,
     meAccount: ken,
     people: [
@@ -58,7 +58,7 @@ export function createFakeRepo(overrides = {}) {
       if (repo.takenNames.has(fullName.toLowerCase())) throw new PortalException(PortalError.nameTaken);
       repo.calls.push(['approve', id, fullName]);
       repo.approvedName = fullName;
-      return { password: 'Temp-Pass2345', emailSent: true };
+      return { emailSent: repo.emailSent };
     },
     decline: async (id, reason) => repo.calls.push(['decline', id, reason]),
     deleteRequest: async (id) => repo.calls.push(['deleteRequest', id]),
@@ -69,11 +69,7 @@ export function createFakeRepo(overrides = {}) {
     ],
     createAccount: async (input) => {
       repo.calls.push(['create', input]);
-      return { password: 'Temp-Pass2345', emailSent: true };
-    },
-    resetPassword: async (id) => {
-      repo.calls.push(['resetPassword', id]);
-      return { password: 'New-Pass6789?', emailSent: repo.resetEmailSent };
+      return { emailSent: repo.emailSent };
     },
     updateAccount: async (id, input) => repo.calls.push(['update', id, input]),
     setActive: async (id, active) => repo.calls.push(['setActive', id, active]),
@@ -288,6 +284,15 @@ export function createFakeRepo(overrides = {}) {
     analytics: async (from, to) => {
       repo.calls.push(['analytics', from, to]);
       return analyticsFromJson({ ...repo.analyticsJson, from, to });
+    },
+    styleRows: [
+      { style: 'Blouse', pieces: 0, amount: 0, workers: 0, unpriced: 0, idle: ['Hem', 'Sew Collar'] },
+      { style: 'Polo Jack', pieces: 40, amount: 0, workers: 1, unpriced: 1, idle: [] },
+      { style: 'Polo Straight', pieces: 260, amount: 240, workers: 2, unpriced: 0, idle: ['Collar Prep to Body'] },
+    ],
+    styleTotals: async (from, to) => {
+      repo.calls.push(['styleTotals', from, to]);
+      return stylesFromJson(repo.styleRows);
     },
     reportJson: {
       made_at: '2026-12-20T01:00:00Z',

@@ -32,7 +32,7 @@ test('Prices are read like Ken types them', () => {
 test('Side menu uses the app icons: outlined, filled when selected', async () => {
   await openCatalog();
   const menu = document.querySelector('.side-nav');
-  const items = within(menu).getAllByRole('button');
+  const items = within(menu.querySelector('.side-groups')).getAllByRole('button');
   expect(items.map((b) => b.querySelector('.side-label').textContent)).toEqual([
     'Overview',
     'Sign-up requests',
@@ -50,24 +50,32 @@ test('Side menu uses the app icons: outlined, filled when selected', async () =>
 });
 
 test('Catalog overview: styles first, counts, rate pending, switched off', async () => {
-  await openCatalog();
-  const metrics = document.querySelector('.metrics');
-  expect(within(metrics).getByText('Styles in use').nextSibling).toHaveTextContent('2');
-  expect(within(metrics).getByText('Operations in use').nextSibling).toHaveTextContent('4');
-  expect(within(metrics).getByText('Rate pending (no price)').nextSibling).toHaveTextContent('1');
+  const { user } = await openCatalog();
+  for (const name of ['All 3', 'Without a price 1', 'Switched off 1']) {
+    expect(screen.getByRole('tab', { name })).toBeInTheDocument();
+  }
+  expect(within(rowOf('Polo Straight')).getByText('3 operations')).toBeInTheDocument();
   expect(within(rowOf('Polo Jack')).getByText('1 without price')).toBeInTheDocument();
   expect(within(rowOf('Polo Straight')).getByText('All priced')).toBeInTheDocument();
   expect(within(rowOf('Old Blouse')).getByText('Switched off')).toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: /Without a price/ }));
+  expect([...table().querySelectorAll('tbody b')].map((b) => b.textContent)).toEqual(['Polo Jack']);
+  // The same tabs inside a style; nothing left to price is good news.
+  await user.click(screen.getByRole('tab', { name: /All/ }));
+  await user.click(within(rowOf('Polo Straight')).getByRole('button', { name: /Open/ }));
+  await user.click(await screen.findByRole('tab', { name: 'Without a price 0' }));
+  expect(screen.getByText('Every operation in use has a price.')).toBeInTheDocument();
 });
 
 test('Search finds a style by one of its operations', async () => {
   const { user } = await openCatalog();
   await user.type(screen.getByLabelText('Search'), 'trim');
   expect(within(table()).getByText('Polo Straight')).toBeInTheDocument();
+  expect(within(rowOf('Polo Straight')).getByText('Trim')).toBeInTheDocument(); // why it was found
   expect(within(table()).queryByText('Polo Jack')).toBeNull();
   await user.clear(screen.getByLabelText('Search'));
   await user.type(screen.getByLabelText('Search'), 'zzz');
-  expect(screen.getByText('No styles match the search.')).toBeInTheDocument();
+  expect(screen.getByText('Nothing matches your search.')).toBeInTheDocument();
 });
 
 test('Add style: name rules, unique name, then it is listed', async () => {
@@ -91,7 +99,7 @@ test('Style page: operations A–Z (no arrows), prices, job roles', async () => 
   const { user } = await openCatalog();
   await user.click(within(rowOf('Polo Straight')).getByRole('button', { name: /Open/ }));
   expect(await screen.findByRole('heading', { name: 'Polo Straight' })).toBeInTheDocument();
-  const names = () => [...table().querySelectorAll('tbody tr td:first-child')].map((td) => td.textContent);
+  const names = () => [...table().querySelectorAll('tbody tr td:first-child b')].map((td) => td.textContent);
   expect(names()).toEqual(['Collar Prep to Body', 'Pocket', 'Trim']);
   expect(within(rowOf('Trim')).getByText('₱0.83')).toBeInTheDocument();
   expect(within(rowOf('Trim')).getByText('All Around, Trimmer/Folder')).toBeInTheDocument();
@@ -115,11 +123,11 @@ test('Lists are A–Z even when the server sends another order', async () => {
   await screen.findByText('Good day, Ken');
   await user.click(screen.getAllByRole('button', { name: /Catalog/ })[0]);
   await screen.findByRole('heading', { name: 'Catalog and prices' });
-  const styleNames = [...table().querySelectorAll('tbody tr td:first-child')].map((td) => td.textContent);
+  const styleNames = [...table().querySelectorAll('tbody tr td:first-child b')].map((td) => td.textContent);
   expect(styleNames).toEqual(['Old Blouse', 'Polo Jack', 'Polo Straight']);
   await user.click(within(rowOf('Polo Straight')).getByRole('button', { name: /Open/ }));
   await screen.findByRole('heading', { name: 'Polo Straight' });
-  const ops = [...table().querySelectorAll('tbody tr td:first-child')].map((td) => td.textContent);
+  const ops = [...table().querySelectorAll('tbody tr td:first-child b')].map((td) => td.textContent);
   expect(ops).toEqual(['Attach Sleeve', 'button Hole', 'trim']);
 });
 
@@ -133,11 +141,11 @@ test('Add operation: All Around always on, chosen job roles, optional first pric
   expect(allAround).toBeDisabled();
   await user.type(within(dialog).getByLabelText('Operation name'), 'hemming');
   await user.click(within(dialog).getByRole('checkbox', { name: 'Sewer' }));
-  await user.type(within(dialog).getByLabelText('Price per piece (optional)'), '1.234');
+  await user.type(within(dialog).getByLabelText('Price per piece (₱)'), '1.234');
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   expect(within(dialog).getByText(/at most 2 decimals/)).toBeInTheDocument();
-  await user.clear(within(dialog).getByLabelText('Price per piece (optional)'));
-  await user.type(within(dialog).getByLabelText('Price per piece (optional)'), '1.5');
+  await user.clear(within(dialog).getByLabelText('Price per piece (₱)'));
+  await user.type(within(dialog).getByLabelText('Price per piece (₱)'), '1.5');
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   expect(await within(dialog).findByText('This style already has an operation with this name.')).toBeInTheDocument();
   await user.clear(within(dialog).getByLabelText('Operation name'));
@@ -158,8 +166,8 @@ test('First price covers the work already recorded (Rate pending)', async () => 
   expect(within(rowOf('Hemming')).getByText('Pending')).toBeInTheDocument();
   await user.click(within(rowOf('Hemming')).getByRole('button', { name: 'Price' }));
   const dialog = screen.getByRole('dialog', { name: 'Price – Hemming' });
-  expect(within(dialog).getByText(/also covers the 3 lines already recorded/)).toBeInTheDocument();
-  expect(within(dialog).getByText('No price yet.')).toBeInTheDocument();
+  expect(within(dialog).getByText(/Also covers the 3 lines already recorded/)).toBeInTheDocument();
+  expect(within(dialog).queryByText('Price history')).toBeNull(); // nothing to show yet
   await user.type(within(dialog).getByLabelText('New price per piece (₱)'), '1.5');
   await user.click(within(dialog).getByRole('button', { name: 'Save price' }));
   expect(await screen.findByText(/Price saved: ₱1.50 from Dec 10, 2026/)).toBeInTheDocument();

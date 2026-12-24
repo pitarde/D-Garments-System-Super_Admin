@@ -17,6 +17,6 @@ It uses the **same Supabase** as the Android app (database, security rules, serv
 - `src/lib/` – Supabase connection, data layer (`repository.js`), rules and limits (`models.js`), reset-link reading (`startupLink.js`).
 - `src/auth/` – sign-in state (Super Admin only, reset links, sign out).
 - `src/pages/` – Sign in (GPT's Portal Auth Redesign), Shell (side/bottom menu), Overview, Sign-up requests, Accounts.
-- `src/components/ui.jsx` – shared pieces: text boxes with limits, windows, confirmations, "password shown once".
+- `src/components/ui.jsx` – shared pieces: text boxes with limits, windows, confirmations, "account created".
 - `src/i18n/` – English and Filipino texts.
 - `src/test/` – automatic tests with a stand-in for Supabase (no real data touched).

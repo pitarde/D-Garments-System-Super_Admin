@@ -5,11 +5,11 @@ import {
   Payment,
   accountFromRow,
   requestFromRow,
-  passwordResultFrom,
+  createdFrom,
   catalogFromJson,
 } from './models.js';
 import { auditFromJson, warningsFromJson, workPayFromJson } from './oversight.js';
-import { analyticsFromJson, archivesFromJson, reportFromJson } from './insights.js';
+import { analyticsFromJson, archivesFromJson, reportFromJson, stylesFromJson } from './insights.js';
 
 /** Tables whose changes the portal shows live (Ken, Module 4: real time). */
 export const liveTables = [
@@ -43,6 +43,7 @@ export function mapPortalError(e) {
   if (e?.code === 'invalid_credentials' || /Invalid login/i.test(text)) {
     return new PortalException(PortalError.wrongLogin);
   }
+  if (text.includes('REQUEST_WAITING')) return new PortalException(PortalError.requestWaiting);
   if (text.includes('HAS_HISTORY')) return new PortalException(PortalError.hasHistory);
   // Module 3 (catalog functions sa_*).
   if (text.includes('NAME_TAKEN')) return new PortalException(PortalError.catalogNameTaken);
@@ -172,7 +173,7 @@ export function createSupabaseRepository(db) {
 
     /** fullName = the name approved in the Review window (names are unique). */
     approve: async (requestId, fullName) =>
-      passwordResultFrom(
+      createdFrom(
         await admin({ action: 'approve_request', request_id: requestId, full_name: fullName }),
       ),
 
@@ -192,10 +193,12 @@ export function createSupabaseRepository(db) {
     // ---------------------------------------------------------------- accounts
     accounts: () =>
       run(async () => {
-        const rows = check(
-          await db.from('profiles').select('*, job_roles(name)').order('full_name'),
-        );
-        return rows.map(accountFromRow);
+        const [people, open] = await Promise.all([
+          db.from('profiles').select('*, job_roles(name)').order('full_name'),
+          db.from('payment_requests').select('employee_id').eq('status', 'awaiting'),
+        ]);
+        const waiting = new Set(check(open).map((r) => r.employee_id));
+        return check(people).map((row) => accountFromRow(row, waiting.has(row.id)));
       }),
 
     jobRoles: () =>
@@ -206,11 +209,7 @@ export function createSupabaseRepository(db) {
       ),
 
     createAccount: async (input) =>
-      passwordResultFrom(await admin({ action: 'create_account', ...inputRow(input) })),
-
-    /** "Generate password": a new temporary password for an Employee/Admin. */
-    resetPassword: async (profileId) =>
-      passwordResultFrom(await admin({ action: 'reset_password', profile_id: profileId })),
+      createdFrom(await admin({ action: 'create_account', ...inputRow(input) })),
 
     updateAccount: (id, input) =>
       run(async () => {
@@ -291,6 +290,10 @@ export function createSupabaseRepository(db) {
     // ------------------------------------- Modules 5 and 6: analytics, reports
     analytics: (from, to) =>
       run(async () => analyticsFromJson(check(await db.rpc('analytics_snapshot', { p_from: from, p_to: to })))),
+
+    /** The styles for Analytics (the same function as Dina's app uses). */
+    styleTotals: (from, to) =>
+      run(async () => stylesFromJson(check(await db.rpc('style_snapshot', { p_from: from, p_to: to })))),
 
     report: (from, to) =>
       run(async () => reportFromJson(check(await db.rpc('report_snapshot', { p_from: from, p_to: to })))),

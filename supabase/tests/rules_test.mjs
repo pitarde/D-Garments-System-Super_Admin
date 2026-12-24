@@ -83,6 +83,8 @@ ok('Rate history cannot be edited', !!r.error || r.rows?.length === 0);
 // Starting assignments (migration 20261219000001): Sewer has no Trim; Trimmer/Folder has Trim.
 r = await db.query(`select jr.name, count(*)::int n from public.job_role_operations jro join public.job_roles jr on jr.id = jro.job_role_id group by jr.name order by jr.name`);
 ok('Starting operations: All Around 14, Sewer 10, Trimmer/Folder 4', JSON.stringify(r.rows) === JSON.stringify([{ name: 'All Around', n: 14 }, { name: 'Sewer', n: 10 }, { name: 'Trimmer/Folder', n: 4 }]), JSON.stringify(r.rows));
+r = await db.query(`select string_agg(o.name, ',' order by o.name) n from public.job_role_operations jro join public.job_roles jr on jr.id = jro.job_role_id join public.operations o on o.id = jro.operation_id where jr.name = 'Trimmer/Folder'`);
+ok('Trimmer/Folder records Fold, Marking, QC and Trim (Ken, 2026-12-24)', r.rows[0].n === 'Fold,Marking,QC,Trim', r.rows[0].n);
 // Module 3 (Ken, 2026-12-21): job role assignments are set by the Super Admin, not Dina.
 r = await as('dina', `delete from public.job_role_operations jro using public.job_roles jr where jr.id = jro.job_role_id and jr.name = 'Trimmer/Folder' and jro.operation_id = $1 returning 1`, [trim]);
 ok('Admin can NOT remove an operation from a job role', !!r.error || r.rows?.length === 0, r.error);
@@ -160,6 +162,18 @@ r = await db.query(`select count(*)::int n from public.work_days where request_i
 ok('The request holds ALL timed-out days', r.rows[0].n === 2);
 r = await as('juan', `select public.request_payment()`);
 ok('Only one open request', r.error?.includes('REQUEST_OPEN'), r.error?.slice(0, 50));
+// Ken (2026-12-24): the role is locked while a payment request waits.
+const roleBefore = (await db.query(`select job_role_id from public.profiles where id = $1`, [ID.juan])).rows[0].job_role_id;
+const otherRole = `(select id from public.job_roles where is_active and id <> '${roleBefore}' limit 1)`;
+r = await as('ken', `update public.profiles set job_role_id = ${otherRole} where id = $1`, [ID.juan]);
+ok('Job role cannot change while a payment request waits', /REQUEST_WAITING/.test(r.error ?? ''), r.error);
+r = await as('ken', `update public.profiles set role = 'admin', job_role_id = null, worker_type = null where id = $1`, [ID.juan]);
+ok('...nor Employee to Admin', /REQUEST_WAITING/.test(r.error ?? ''), r.error);
+r = await as('ken', `update public.profiles set address = 'Taytay', job_role_id = job_role_id where id = $1 returning 1`, [ID.juan]);
+ok('...other details can', !r.error && r.rows?.length === 1, r.error);
+r = await as('ken', `update public.profiles set job_role_id = ${otherRole} where id = $1 returning 1`, [ID.maria]);
+ok('Someone without a waiting request can change job role', !r.error && r.rows?.length === 1, r.error);
+await db.query(`update public.profiles set job_role_id = (select id from public.job_roles where name = 'Trimmer/Folder') where id = $1`, [ID.maria]);
 r = await as('juan', `delete from public.payment_requests returning id`);
 ok('Employee cannot cancel the request', !!r.error || r.rows?.length === 0);
 
@@ -216,6 +230,9 @@ r = await as('dina', `select public.admin_delete_line($1, $2)`, [payReq, uuid(5)
 ok("Deleting Dina's own added line removes it", !r.error && (await db.query(`select count(*)::int n from public.output_lines where id = $1`, [uuid(5)])).rows[0].n === 0, r.error);
 r = await as('dina', `select public.admin_mark_paid($1, 'gcash', '  ref 77  ') t`, [payReq]);
 ok('Admin pays the full total (8 x 1.00)', Number(val(r, 't')) === 8, r.error ?? JSON.stringify(r.rows));
+r = await as('ken', `update public.profiles set job_role_id = ${otherRole} where id = $1 returning 1`, [ID.juan]);
+ok('After it is paid the job role can change again', !r.error && r.rows?.length === 1, r.error);
+await as('ken', `update public.profiles set job_role_id = $2 where id = $1`, [ID.juan, roleBefore]);
 r = await db.query(`select status, paid_amount, method, note, (select count(*)::int from public.work_days where request_id = $1 and status = 'paid') days from public.payment_requests where id = $1`, [payReq]);
 ok('Request and its days are Paid; note tidied', r.rows[0].status === 'paid' && Number(r.rows[0].paid_amount) === 8 && r.rows[0].method === 'gcash' && r.rows[0].note === 'ref 77' && r.rows[0].days === 2, JSON.stringify(r.rows[0]));
 r = await as('dina', `select public.admin_mark_paid($1, 'cash')`, [payReq]);
