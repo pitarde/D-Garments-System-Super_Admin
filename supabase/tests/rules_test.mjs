@@ -186,6 +186,21 @@ ok('Employee is told about the change (in the app)', notices?.length === 1 && no
 await as('juan', `select public.mark_my_notices_read()`);
 r = await as('juan', `select public.employee_snapshot() s`);
 ok('Notices can be marked read', val(r, 's')?.notices?.[0]?.read === true);
+// Deleting a notification (Ken, 2026-12-23): only one's own, and the change
+// itself stays for the audit trail. Rolled back: later tests use the notice.
+await db.exec('begin');
+await as('maria', `select public.delete_my_notices($1)`, [[notices[0].id]]);
+r = await as('juan', `select public.employee_snapshot() s`);
+ok("Nobody can delete another employee's notification", val(r, 's')?.notices?.length === 1);
+r = await as('juan', `select public.delete_my_notices($1)`, [[notices[0].id]]);
+ok('Employee can delete their notification', !r.error, r.error);
+r = await as('juan', `select public.employee_snapshot() s`);
+ok('A deleted notification is gone from the list', val(r, 's')?.notices?.length === 0);
+r = await db.query(`select count(*)::int n from public.output_changes where id = $1`, [notices[0].id]);
+ok('The change stays in the audit trail', r.rows[0].n === 1);
+await db.exec('rollback');
+r = await as(null, `select public.delete_my_notices($1)`, [[notices[0].id]]);
+ok('Signed-out user cannot delete notifications', !!r.error);
 
 // A style without prices: an operation of "Polo Jack" with no rate, in the Sewer list.
 await db.exec(`insert into public.garments (name) values ('Polo Jack');
@@ -479,6 +494,12 @@ await db.exec(`insert into auth.users values ('${ID.pedro}','pedro@gmail.com');
 const setClock = async (hhmm) => db.exec(`update public.test_clock set at = (public.manila_today() + time '${hhmm}') at time zone 'Asia/Manila'`);
 const pocket = await op('Pocket');
 
+// The 5:00 AM rule is off while testing (Ken, 2026-12-23); it is switched on
+// here only to prove that it still works for when it comes back.
+r = await db.query(`select public.time_in_opens()::text t`);
+ok('Time in works at any hour while testing (rule off)', r.rows[0].t === '00:00:00', r.rows[0].t);
+const opensAt = (t) => db.exec(`create or replace function public.time_in_opens() returns time language sql immutable set search_path = '' as $f$ select time '${t}' $f$`);
+await opensAt('05:00');
 await setClock('04:30');
 r = await as('pedro', `select public.time_in() id`);
 ok('Time in before 5:00 AM is refused (everyone, outside too)', r.error?.includes('TIME_IN_TOO_EARLY'), r.error?.slice(0, 50));
@@ -486,6 +507,7 @@ await setClock('05:00');
 r = await as('pedro', `select public.time_in() id`);
 const pedroToday = val(r, 'id');
 ok('Time in at 5:00 AM works', !!pedroToday, r.error);
+await opensAt('00:00');
 await setClock('10:00');
 
 // Forgotten days: yesterday (no output) and 2 days ago (with a line).
@@ -636,10 +658,16 @@ r = await as('dina', `select public.analytics_snapshot('2025-03-03', '2025-03-09
 ok('No usual yet (first week): nobody is judged', val(r, 'a')?.employees?.every((e) => e.low === null) && val(r, 'a').employees.length === 2, r.error);
 r = await as('ken', `select public.analytics_snapshot('2025-03-31', '2025-04-06') a`);
 ok('The Super Admin also gets the oversight numbers', val(r, 'a')?.oversight && near(val(r, 'a').oversight.auto_time_outs, 0), r.error);
-for (const who of ['juan', null]) for (const f of [`analytics_snapshot('2025-03-03', '2025-03-09')`, `report_snapshot('2025-03-03', '2025-03-09')`, `archive_list()`]) {
+for (const who of ['juan', null]) for (const f of [`analytics_snapshot('2025-03-03', '2025-03-09')`, `report_snapshot('2025-03-03', '2025-03-09')`, `style_snapshot('2025-03-03', '2025-03-09')`, `archive_list()`]) {
   r = await as(who, `select public.${f} a`);
   ok(`${who ? 'An employee' : 'A signed-out user'} cannot open ${f.split('(')[0]}`, !!r.error, r.error?.slice(0, 40));
 }
+// Styles (redesigned Analytics, 2026-12-23): totals and operations without output.
+r = await as('dina', `select public.style_snapshot('2025-03-31', '2025-04-06') a`);
+const sty = val(r, 'a'), worked = sty?.filter((x) => x.pieces > 0) ?? [];
+ok('Styles: totals equal the period, different employees counted once', near(worked.reduce((n, x) => n + Number(x.amount), 0), 201) && Math.max(...worked.map((x) => x.workers)) <= 2, r.error ?? JSON.stringify(sty)?.slice(0, 200));
+ok('...every active style is listed, also without output', sty?.length === Number((await db.query(`select count(*) n from public.garments g where g.is_active or exists (select 1 from public.output_facts('2025-03-31', '2025-04-06') f where f.style = g.name)`)).rows[0].n));
+ok('...an operation with output is never under "without output"', worked.length > 0 && worked.every((x) => !(x.idle.includes('Pocket') && x.idle.includes('Trim'))) && worked.some((x) => x.idle.includes('Hemming')), JSON.stringify(worked));
 r = await as('ken', `select public.analytics_snapshot('2025-04-06', '2025-03-31') a`);
 ok('Dates the wrong way round are refused', r.error?.includes('RANGE_INVALID'), r.error);
 // A missing price, a zero day, forgotten time outs and an operation that is behind.

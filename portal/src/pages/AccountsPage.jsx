@@ -10,7 +10,9 @@ import {
   daysSince,
   emailPattern,
   isFlagged,
+  formatPhMobile,
   phonePattern,
+  showPhMobile,
   tidyName,
 } from '../lib/models.js';
 import { mapPortalError } from '../lib/repository.js';
@@ -263,13 +265,13 @@ function AccountForm({ existing, onClose }) {
   const [f, setF] = useState({
     fullName: existing?.fullName ?? '',
     email: existing?.email ?? '',
-    mobileNo: existing?.mobileNo ?? '',
+    mobileNo: showPhMobile(existing?.mobileNo),
     address: existing?.address ?? '',
     role: existing?.role ?? Role.employee,
     workerType: existing?.workerType ?? null,
     jobRoleId: existing?.jobRoleId ?? null,
     paymentMethod: existing?.paymentMethod ?? Payment.cash,
-    gcashNo: existing?.gcashNo ?? '',
+    gcashNo: showPhMobile(existing?.gcashNo),
   });
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
@@ -299,6 +301,7 @@ function AccountForm({ existing, onClose }) {
       if (!f.jobRoleId) e.jobRoleId = t('fieldRequired');
     }
     if (f.paymentMethod === Payment.gcash && !f.gcashNo.trim()) e.gcashNo = t('gcashRequired');
+    else if (f.paymentMethod === Payment.gcash && !phonePattern.test(f.gcashNo.trim())) e.gcashNo = t('mobileInvalid');
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -459,8 +462,7 @@ function AccountForm({ existing, onClose }) {
         <TextField
           label={t('mobileLabel')}
           value={f.mobileNo}
-          onChange={(v) => set('mobileNo')(v.replace(/[^0-9 +()-]/g, ''))}
-          maxLength={FieldLimits.mobile}
+          onChange={(v) => set('mobileNo')(formatPhMobile(v))}
           inputMode="tel"
           error={errors.mobileNo}
         />
@@ -518,8 +520,7 @@ function AccountForm({ existing, onClose }) {
           <TextField
             label={t('gcashLabel')}
             value={f.gcashNo}
-            onChange={(v) => set('gcashNo')(v.replace(/[^0-9 +()-]/g, ''))}
-            maxLength={FieldLimits.gcash}
+            onChange={(v) => set('gcashNo')(formatPhMobile(v))}
             inputMode="tel"
             error={errors.gcashNo}
           />

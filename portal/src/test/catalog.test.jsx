@@ -155,7 +155,7 @@ test('First price covers the work already recorded (Rate pending)', async () => 
   const { repo, user } = await openCatalog();
   await user.click(within(rowOf('Polo Jack')).getByRole('button', { name: /Open/ }));
   await screen.findByRole('heading', { name: 'Polo Jack' });
-  expect(within(rowOf('Hemming')).getByText('Rate pending')).toBeInTheDocument();
+  expect(within(rowOf('Hemming')).getByText('Pending')).toBeInTheDocument();
   await user.click(within(rowOf('Hemming')).getByRole('button', { name: 'Price' }));
   const dialog = screen.getByRole('dialog', { name: 'Price – Hemming' });
   expect(within(dialog).getByText(/also covers the 3 lines already recorded/)).toBeInTheDocument();

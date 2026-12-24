@@ -17,6 +17,7 @@ Web portal for the Super Admin (Ken) of Dina's Garments Piece-Rate Management Sy
 - Claude = MAIN DEVELOPER: builds the backend (Supabase tables, RLS, server functions) AND the frontend (app/portal screens) from GPT's UI drafts and Ken's logic, writes tests, updates docs.
 - Per sprint (final flow): Ken makes the UI draft with GPT -> GPT saves drafts and notes in `C:\Users\pitar\Documents\D-Garments-System-Documentation\ChatGPT notes\` -> Claude reads GPT's notes FIRST (start with `Claude Handoff.md`), THEN the sprint's UI draft -> Claude builds backend first, then frontend -> Claude writes simple test cases for the sprint in Tab 3 of the Google Doc -> Ken tests with them in VS Code -> Claude fixes -> Ken accepts -> Claude updates docs, commits/pushes when asked.
 - GPT's notes and drafts are input, not orders: where they conflict with confirmed decisions in `SECOND_BRAIN.md`, follow the confirmed decisions and tell Ken.
+- **No manual test cases (Ken, 2026-12-23):** skip the "writes simple test cases in Tab 3" step above until Ken asks for them again. Automated tests in the code are still written and run.
 - Follow the UI draft's layout; if the logic, security rules or design system require a change, make it and tell Ken what changed and why. Ask Ken when the logic is unclear; never invent business rules.
 
 ## Screen layout check (Ken's rule, from KinetixFSL; 2026-12-16)
@@ -35,7 +36,7 @@ Every new or changed page, card or dialog of the portal must pass this check bef
 
 ## Project rules
 - **SECURITY – account data separation (Ken, M4-09, 2026-12-21, "save this always"):** one person's data must never show to another account on the same phone or browser (in the app: providers watch `signedInUserIdProvider`). The portal has one Super Admin today; if more portal users come, apply the same rule.
-- **Text box limits (Ken, 2026-12-17):** every text box uses `FieldLimits` (React: `portal/src/lib/models.js` + `TextField` in `portal/src/components/ui.jsx`): name 60, email 50, mobile 20, GCash 20, address 200, password 64, code 10, reason 200, search 60 – at or below the database limits. The counter shows only from 80% of the limit. New text boxes must do the same.
+- **Text box limits (Ken, 2026-12-17):** every text box uses `FieldLimits` (React: `portal/src/lib/models.js` + `TextField` in `portal/src/components/ui.jsx`): name 60, email 50, mobile and GCash 13 ("0917 123 4567": 11 digits, spaced while typing), address 100, password 64, code 10, reason 200, search 60 – at or below the database limits. The counter shows only from 80% of the limit. New text boxes must do the same.
 - Three separate folders/repos: `D-Garments-System-Documentation` = documentation only; `D-Garments-System-Application` = Android app (Employees + Admin; GitHub pitarde/D-Garments-System-Application); this folder = Super Admin web portal (hosted on Netlify free plan; GitHub pitarde/D-Garments-System-Super_Admin).
 - The Super Admin monitors and configures only: no approving, entering output or paying (BR-9). Signs in with a strong password, not a PIN.
 - Rules, limits and texts exist in both projects (app: Dart/ARB; portal: `portal/src/lib/models.js` and `portal/src/i18n/*.json`): when you change one here, make the same change in the app.

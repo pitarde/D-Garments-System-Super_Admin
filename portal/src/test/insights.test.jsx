@@ -76,8 +76,8 @@ test('Report tables: same content for PDF and Excel; a missing price is never sh
   expect(s.map((x) => x.title)).toEqual(['Summary', 'Employees', 'Operations', 'Payments', 'Output lines', 'Work days (detail)']);
   for (const x of s) for (const row of x.rows) expect(row).toHaveLength(x.columns.length);
   expect(JSON.stringify(s)).not.toContain('?');
-  expect(s[2].rows[1][4]).toBe('Rate pending');
-  expect(s[4].rows[1].slice(5, 7)).toEqual(['Rate pending', '']);
+  expect(s[2].rows[1][4]).toBe('Pending');
+  expect(s[4].rows[1].slice(5, 7)).toEqual(['Pending', '']);
   expect(s[3].rows[0][6]).toBe('ref 12 · Adjusted by Dina, was PHP 60.00');
   const sheets = excelSheets({ title: 'T', subtitle: 'S', sections: s });
   expect(sheets).toHaveLength(6);

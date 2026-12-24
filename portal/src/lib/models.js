@@ -49,9 +49,9 @@ export const PasswordRules = {
 export const FieldLimits = {
   name: 60,
   email: 50,
-  mobile: 20,
-  gcash: 20,
-  address: 200,
+  mobile: 13, // 0917 123 4567
+  gcash: 13,
+  address: 100,
   password: 64,
   reason: 200,
   search: 60,
@@ -62,7 +62,24 @@ export const FieldLimits = {
 };
 
 export const emailPattern = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-export const phonePattern = /^\+?[0-9 ()-]{7,20}$/;
+/** Philippine mobile number (Ken, 2026-12-23): 11 digits, "0917 123 4567". */
+export const phonePattern = /^09\d{2} \d{3} \d{4}$/;
+
+/** Puts the spaces in while typing; "+63 917…" and "917…" become "0917…". */
+export function formatPhMobile(text) {
+  let d = (text ?? '').replace(/\D/g, '');
+  if (d.startsWith('63')) d = `0${d.slice(2)}`;
+  if (d.startsWith('9')) d = `0${d}`;
+  d = d.slice(0, 11);
+  return [d.slice(0, 4), d.slice(4, 7), d.slice(7)].filter(Boolean).join(' ');
+}
+
+/** A saved number for the form: spaced when it is a real PH mobile number. */
+export function showPhMobile(saved) {
+  const spaced = formatPhMobile(saved);
+  const digits = (saved ?? '').replace(/\D/g, '').length;
+  return phonePattern.test(spaced) && digits <= 12 ? spaced : (saved ?? '');
+}
 
 /** Collapse repeated spaces and trim (names are also usernames). */
 export const tidyName = (s) => s.trim().replace(/\s+/g, ' ');
