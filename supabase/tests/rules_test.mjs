@@ -14,11 +14,14 @@ const ok = (name, cond, extra = '') => {
 
 // --- Supabase stand-ins -------------------------------------------------
 await db.exec(`
-  create role anon nologin; create role authenticated nologin; create role service_role nologin;
+  create role anon nologin; create role authenticated nologin; create role service_role nologin; create role supabase_auth_admin nologin;
   create schema auth;
   create table auth.users (id uuid primary key, email text);
   create function auth.uid() returns uuid language sql stable as
     $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+  create function auth.jwt() returns jsonb language sql stable as
+    $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
+  grant execute on function auth.jwt() to anon, authenticated;
   grant usage on schema auth, public to anon, authenticated;
   grant execute on function auth.uid() to anon, authenticated;
   -- Like this Supabase project: NO automatic table access for the API roles.
@@ -56,8 +59,10 @@ await db.exec(`
 const op = async (name) => (await db.query(`select id from public.operations where name = $1`, [name])).rows[0].id;
 const attach = await op('Attach Sleeve'), trim = await op('Trim');
 
+// aal2 = signed in with the code of the authenticator app (the Super Admin needs it).
+let aal = 'aal2';
 const as = async (who, sql, params = []) => {
-  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${who ? ID[who] : ''}', false); set role ${who ? 'authenticated' : 'anon'};`);
+  await db.exec(`reset role; select set_config('request.jwt.claims', '{"aal":"${aal}"}', false); select set_config('request.jwt.claim.sub', '${who ? ID[who] : ''}', false); set role ${who ? 'authenticated' : 'anon'};`);
   try { return { rows: (await db.query(sql, params)).rows }; }
   catch (e) { return { error: e.message }; }
   finally { await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false);`); }
@@ -139,15 +144,10 @@ r = await as('juan', `select public.save_line($1, $2, $3, 4)`, [uuid(4), day1, a
 ok('A timed-out day is locked', r.error?.includes('DAY_CLOSED'), r.error?.slice(0, 50));
 r = await as('juan', `select public.time_in()`);
 ok('No second session today', r.error?.includes('ALREADY_TIMED_OUT'), r.error?.slice(0, 50));
-r = await as('juan', `select public.admin_allow_time_in_again($1)`, [ID.juan]);
-ok('Employee cannot allow himself to time in again', r.error?.includes('NOT_ADMIN'), r.error?.slice(0, 50));
+// (An older second session: "Allow time in again" was removed for real use.)
+const day2 = (await db.query(`insert into public.work_days (employee_id, work_date, session_no) values ($1, public.manila_today(), 2) returning id`, [ID.juan])).rows[0].id;
 r = await as('dina', `select public.admin_allow_time_in_again($1)`, [ID.juan]);
-ok('Admin allows time in again (testing)', !r.error, r.error);
-r = await as('juan', `select public.time_in() id`);
-const day2 = val(r, 'id');
-ok('Employee starts a second session', !!day2 && day2 !== day1, r.error);
-r = await db.query(`select session_no, (select allow_time_in_again from public.profiles where id = $2) a from public.work_days where id = $1`, [day2, ID.juan]);
-ok('It is session 2 and the permission is used up', r.rows[0].session_no === 2 && r.rows[0].a === false);
+ok('"Allow time in again" is gone (Ken, 2026-12-24)', /does not exist/.test(r.error ?? ''), r.error);
 r = await as('juan', `select public.time_out($1)`, [day2]);
 ok('A day with no output needs a reason', r.error?.includes('ZERO_REASON_REQUIRED'), r.error?.slice(0, 50));
 r = await as('juan', `select public.time_out($1, 'No cut pieces')`, [day2]);
@@ -250,8 +250,8 @@ r = await db.query(`select removed_at is not null rm, (select paid_amount from p
 ok("Deleting the employee's line keeps it as removed; payment follows (0)", r.rows[0].rm === true && Number(r.rows[0].amt) === 0, JSON.stringify(r.rows[0]));
 
 // --- Offline sync (migration 11): the phone's day id and time -------------------
-await db.exec(`update public.profiles set allow_time_in_again = true where id = '${ID.maria}'`);
 r = await as('maria', `select public.time_out($1, null)`, [mday]);
+await db.query(`update public.work_days set work_date = work_date - 1, time_in = time_in - interval '1 day', time_out = time_out - interval '1 day' where id = $1`, [mday]);
 const offId = uuid(60);
 const twoHoursAgo = new Date(clockMs - 2 * 3600e3).toISOString();
 r = await as('maria', `select public.time_in($1, $2, true) id`, [offId, twoHoursAgo]);
@@ -297,9 +297,9 @@ ok('Status cannot be read with a wrong token', r.rows?.length === 0, r.error);
 r = await as(null, `select * from public.registration_requests`);
 ok('Signed-out users cannot read the requests table', !!r.error);
 r = await as(null, `select * from public.submit_registration_request('Ana Santos', 'ana.santos@gmail.com', '09171234567', 'Somewhere 1', 'inside', $1)`, [sewer]);
-ok('Only one pending request per Gmail', /REQUEST_PENDING/.test(r.error ?? ''), r.error);
+ok('Only one pending request per Gmail', r.rows?.[0]?.problem === 'REQUEST_PENDING', r.error);
 r = await as(null, `select * from public.submit_registration_request('Juan Dela Cruz', 'juan@gmail.com', '09171234567', 'Somewhere 1', 'inside', $1)`, [sewer]);
-ok('Registered Gmail cannot sign up again', /ALREADY_REGISTERED/.test(r.error ?? ''), r.error);
+ok('Registered Gmail cannot sign up again', r.rows?.[0]?.problem === 'ALREADY_REGISTERED', r.error);
 r = await as(null, `select * from public.submit_registration_request('Bob Cruz', 'bob@yahoo.com', '09171234567', 'Somewhere 1', 'inside', $1)`, [sewer]);
 ok('Sign-up needs a Gmail address', !!r.error);
 r = await as('dina', `select count(*)::int n from public.registration_requests`);
@@ -311,7 +311,7 @@ ok('Super Admin declines with a reason (reviewer recorded)', r.rows?.[0]?.review
 r = await as(null, `select status, decline_reason from public.get_registration_status($1, $2)`, [req.request_id, req.status_token]);
 ok('Sender sees Declined and the reason', r.rows?.[0]?.status === 'declined' && /job role/.test(r.rows[0].decline_reason ?? ''));
 r = await as(null, `select * from public.submit_registration_request('Ana Santos', 'ana.santos@gmail.com', '09171234567', 'Somewhere 1', 'inside', $1)`, [sewer]);
-ok('Cannot apply again while the declined request exists', /REQUEST_DECLINED/.test(r.error ?? ''), r.error);
+ok('Cannot apply again while the declined request exists', r.rows?.[0]?.problem === 'REQUEST_DECLINED', r.error);
 r = await as('ken', `delete from public.registration_requests where id = $1 returning id`, [req.request_id]);
 ok('Super Admin deletes the declined request', r.rows?.length === 1, r.error);
 r = await as(null, `select * from public.submit_registration_request('Ana Santos', 'ana.santos@gmail.com', '09171234567', 'Somewhere 1', 'inside', $1)`, [sewer]);
@@ -511,10 +511,8 @@ await db.exec(`insert into auth.users values ('${ID.pedro}','pedro@gmail.com');
 const setClock = async (hhmm) => db.exec(`update public.test_clock set at = (public.manila_today() + time '${hhmm}') at time zone 'Asia/Manila'`);
 const pocket = await op('Pocket');
 
-// The 5:00 AM rule is off while testing (Ken, 2026-12-23); it is switched on
-// here only to prove that it still works for when it comes back.
 r = await db.query(`select public.time_in_opens()::text t`);
-ok('Time in works at any hour while testing (rule off)', r.rows[0].t === '00:00:00', r.rows[0].t);
+ok('Time in opens at 5:00 AM (back on for real use, Ken 2026-12-24)', r.rows[0].t === '05:00:00', r.rows[0].t);
 const opensAt = (t) => db.exec(`create or replace function public.time_in_opens() returns time language sql immutable set search_path = '' as $f$ select time '${t}' $f$`);
 await opensAt('05:00');
 await setClock('04:30');
@@ -619,8 +617,6 @@ ok('Signed-out users get nothing', !!r.error || JSON.stringify(val(r, 'b')) === 
 const badge = async (who, page) => val(await as(who, `select public.my_badges() b`), 'b')?.[page];
 const seenAgo = () => db.exec(`update public.seen_marks set seen_at = clock_timestamp()`);
 await seenAgo();
-r = await as('dina', `select public.admin_allow_time_in_again($1)`, [ID.juan]);
-ok('Dina\'s "Allow time in again" does not count on Profile', !r.error && (await badge('juan', 'profile')) === 0, r.error);
 r = await as('juan', `select public.update_my_profile('+63 917 555 1111', 'My own place 9', 'cash', '', 'en')`);
 ok("The person's own change does not count on Profile", !r.error && (await badge('juan', 'profile')) === 0, r.error);
 await db.exec(`update public.profiles set must_change_password = not must_change_password where id = '${ID.juan}'`);
@@ -744,6 +740,163 @@ for (const who of ['ken', 'dina']) {
 }
 r = await as('dina', `select public.create_due_archives()`);
 ok('Apps cannot start an archive themselves', !!r.error);
+
+// =========================== Audit fixes and portal sign-in (Ken, 2026-12-24) ===========================
+{
+  await db.exec(`update public.test_clock set at = '${new Date(clockMs).toISOString()}'`);
+  const all = (await db.query(`select id from public.job_roles where name = 'All Around'`)).rows[0].id;
+  const person = async (n, name, role = 'employee') => {
+    const id = `00000000-0000-0000-0000-0000000000${n}`;
+    ID[name] = id;
+    await db.query(`insert into auth.users values ($1, $2)`, [id, `${name}@gmail.com`]);
+    await db.query(`insert into public.profiles (id, username, full_name, role, worker_type, job_role_id, email, address)
+      values ($1, $2::text, $2::text, $3::public.user_role, case when $3 = 'employee' then 'inside'::public.worker_type end, case when $3 = 'employee' then $4::uuid end, $5, 'Secret Street 1')`,
+      [id, name, role, all, `${name}@gmail.com`]);
+    return id;
+  };
+  await person('c1', 'lina'); await person('c2', 'nena'); await person('c3', 'tess', 'admin'); await person('c4', 'gone');
+  const back = (min) => new Date(clockMs - min * 60e3).toISOString();
+  const one = async (sql, p = []) => (await db.query(sql, p)).rows[0];
+  const total = async (id) => Number((await one(`select public.request_total($1) t`, [id])).t);
+
+  // Two phones.
+  const A = uuid(900), B = uuid(901);
+  await as('lina', `select public.time_in($1, $2)`, [A, back(0)]);
+  r = await as('lina', `select public.time_in($1, $2, true) id`, [B, back(60)]);
+  ok('Second phone: its Time in joins the same day', val(r, 'id') === A, r.error);
+  r = await as('lina', `select public.save_line($1, $2, $3, 30, $4)`, [uuid(910), B, attach, back(50)]);
+  ok('...its output goes to that day', !r.error && (await one(`select work_day_id d from public.output_lines where id = $1`, [uuid(910)]))?.d === A, r.error);
+  await as('lina', `select public.time_out($1)`, [A]);
+  r = await as('lina', `select public.save_line($1, $2, $3, 5, $4)`, [uuid(911), B, trim, back(30)]);
+  ok('...also after the first phone timed out', !r.error, r.error);
+  r = await as('lina', `select public.save_line($1, $2, $3, 5, $4)`, [uuid(912), A, trim, back(0)]);
+  ok('Typed after Time out (not offline): still refused', r.error?.includes('DAY_CLOSED'), r.error);
+  r = await as('lina', `select public.time_out($1, null, $2, true)`, [B, back(10)]);
+  ok("...and the second phone's Time out is accepted", !r.error, r.error);
+  ok('...Dina sees the Saved offline mark', (await one(`select saved_offline s from public.work_days where id = $1`, [A])).s === true);
+  r = await as('nena', `select public.save_line($1, $2, $3, 5, $4)`, [uuid(913), B, trim, back(30)]);
+  ok("Nobody can use another person's day", r.error?.includes('DAY_CLOSED'), r.error);
+  r = await as('nena', `select public.delete_line($1, $2)`, [uuid(910), back(30)]);
+  ok("...or delete another person's line", !!(await one(`select 1 from public.output_lines where id = $1`, [uuid(910)])));
+  r = await as('lina', `select public.delete_line($1, $2)`, [uuid(911), back(20)]);
+  ok('A line deleted offline is deleted, also after Time out', !r.error && !(await one(`select 1 from public.output_lines where id = $1`, [uuid(911)])), r.error);
+
+  // The server decides what offline is.
+  r = await as('nena', `select public.time_in($1, $2, false)`, [uuid(920), back(3 * 1440)]);
+  ok('A day sent days later gets the mark, whatever the phone says', (await one(`select saved_offline s from public.work_days where id = $1`, [uuid(920)])).s === true, r.error);
+  await as('nena', `select public.save_line($1, $2, $3, 100)`, [uuid(921), uuid(920), attach]);
+  await as('nena', `select public.time_out($1)`, [uuid(920)]);
+
+  // The reviewer leaves; the operation is switched off.
+  const lr = val(await as('lina', `select public.request_payment() id`), 'id');
+  await as('tess', `select public.admin_claim_request($1)`, [lr]);
+  r = await as('dina', `select public.admin_save_line($1, $2, $3, $4, 25)`, [lr, A, uuid(910), attach]);
+  ok('While the reviewer works here, others are refused', r.error?.includes('NOT_YOUR_REQUEST'), r.error);
+  await as('ken', `update public.profiles set is_active = false where id = $1`, [ID.tess]);
+  r = await as('dina', `select public.admin_snapshot() s`);
+  ok('Reviewer deactivated: the request is free again', val(r, 's')?.requests?.find((x) => x.id === lr)?.reviewer === null, r.error);
+  await as('ken', `select public.sa_set_operation_active($1, false)`, [attach]);
+  r = await as('dina', `select public.admin_save_line($1, $2, $3, $4, 25)`, [lr, A, uuid(910), attach]);
+  ok('...Dina takes over, also for a line whose operation is switched off', !r.error, r.error);
+  r = await as('dina', `select public.admin_save_line($1, $2, $3, $4, 1)`, [lr, A, uuid(914), attach]);
+  ok('...but a switched-off operation cannot be added', r.error?.includes('OPERATION_NOT_ALLOWED'), r.error);
+  await as('ken', `select public.sa_set_operation_active($1, true)`, [attach]);
+
+  // Deactivated with unpaid work.
+  await as('nena', `select public.time_in()`);
+  r = await as('ken', `update public.profiles set is_active = false where id = $1 returning 1`, [ID.nena]);
+  ok('An employee with unpaid work can be deactivated', r.rows?.length === 1, r.error);
+  let snapN = val(await as('dina', `select public.admin_snapshot() s`), 's');
+  const nr = snapN.requests.find((x) => x.employee_id === ID.nena && x.status === 'awaiting');
+  ok('...Dina gets a request with all recorded days', nr?.days?.length === 2 && nr.days.every((d) => d.status === 'awaiting'), JSON.stringify(nr)?.slice(0, 150));
+  ok('...and still sees the person, marked as not active', snapN.employees.find((e) => e.id === ID.nena)?.active === false && snapN.employees.find((e) => e.id === ID.lina)?.active === true);
+  r = await as('dina', `select public.admin_mark_paid($1, 'cash') t`, [nr?.id]);
+  ok('...and can pay it', Number(val(r, 't')) > 0, r.error);
+  r = await as('nena', `select public.save_line($1, $2, $3, 5, $4)`, [uuid(922), uuid(920), trim, back(30)]);
+  ok('A deactivated person cannot send work', r.error?.includes('NOT_EMPLOYEE'), r.error);
+
+  // Paid work keeps its price.
+  const paid = Number((await one(`select paid_amount a from public.payment_requests where id = $1`, [nr.id])).a);
+  const today = (await one(`select public.manila_today()::text d`)).d;
+  const threeDays = (await one(`select work_date::text d from public.work_days where id = $1`, [uuid(920)])).d;
+  await db.exec(`alter table public.operation_rates disable trigger user`);
+  await db.query(`delete from public.operation_rates where operation_id = $1 and effective_from = $2`, [attach, threeDays]);
+  await db.query(`insert into public.operation_rates (operation_id, rate, effective_from) values ($1, 77, $2)`, [attach, threeDays]);
+  await db.exec(`alter table public.operation_rates enable trigger user`);
+  ok('A price change leaves paid work at the paid price', paid === await total(nr.id), `${paid}`);
+  r = await as('dina', `select public.admin_save_line($1, $2, $3, $4, 50)`, [nr.id, uuid(920), uuid(921), attach]);
+  ok('...also when Dina corrects the pieces later', !r.error && Number((await one(`select paid_amount a from public.payment_requests where id = $1`, [nr.id])).a) === paid / 2, r.error);
+
+  // Only what the screens show.
+  await db.query(`update public.payment_requests set paid_at = now() - interval '20 days' where id = $1`, [nr.id]);
+  snapN = val(await as('dina', `select public.admin_snapshot() s`), 's');
+  ok('Payments older than the paid lists are not sent to the app', !snapN.requests.some((x) => x.id === nr.id) && !snapN.employees.some((e) => e.id === ID.nena));
+  ok('...but stay in the database', (await one(`select count(*)::int n from public.payment_requests where id = $1`, [nr.id])).n === 1);
+
+  // Deleted people.
+  await db.query(`insert into public.registration_requests (full_name, email, mobile_no, address, worker_type, job_role_id, status, profile_id) values ('gone', 'gone@gmail.com', '09171234567', 'Secret Street 1', 'inside', $1, 'approved', null)`, [all]);
+  await db.query(`delete from public.profiles where id = $1`, [ID.gone]);
+  r = await db.query(`select action from public.audit_logs where coalesce(old_data::text, '') || coalesce(new_data::text, '') like '%gone@gmail.com%' or coalesce(old_data::text, '') || coalesce(new_data::text, '') like '%Secret Street 1%' and record_id = $1`, [ID.gone]);
+  ok('Deleting an account removes the details from the log and the old request', r.rows.length === 0 && (await one(`select count(*)::int n from public.registration_requests where email = 'gone@gmail.com'`)).n === 0, JSON.stringify(r.rows));
+  ok('...the log still shows that it was deleted', (await one(`select count(*)::int n from public.audit_logs where record_id = $1 and action = 'delete'`, [ID.gone])).n === 1);
+  r = await db.query(`update public.audit_logs set action = 'x'`).then(() => ({})).catch((e) => ({ error: e.message }));
+  ok('The log cannot be changed otherwise', !!r.error);
+  const rows0 = (await one(`select count(*)::int n from public.audit_logs`)).n;
+  await as('lina', `select public.touch_last_seen()`);
+  ok('Opening the app writes nothing in the log', (await one(`select count(*)::int n from public.audit_logs`)).n === rows0);
+
+  // Sign-up limit.
+  await db.exec(`delete from public.signup_attempts`);
+  await db.query(`select set_config('request.headers', '{"cf-connecting-ip":"1.2.3.4"}', false)`);
+  const answers = [];
+  for (let i = 0; i < 11; i++) answers.push((await as(null, `select * from public.submit_registration_request('Many Many', $1, '09171234567', 'Somewhere 1', 'inside', $2)`, [i % 2 ? 'juan@gmail.com' : `many${i}@gmail.com`, all])).rows?.[0]?.problem);
+  ok('10 sign-up tries an hour from one connection, refused ones count too', answers.slice(0, 10).every((x) => x !== 'TOO_MANY_REQUESTS') && answers[10] === 'TOO_MANY_REQUESTS', answers.join());
+  await db.query(`select set_config('request.headers', '{"cf-connecting-ip":"5.6.7.8"}', false)`);
+  r = await as(null, `select * from public.submit_registration_request('Other Person', 'other1@gmail.com', '09171234567', 'Somewhere 1', 'inside', $1)`, [all]);
+  ok('...another connection still can', !!r.rows?.[0]?.request_id, r.error);
+  ok('...the internet address itself is not kept', !(await one(`select 1 from public.signup_attempts where sender like '%1.2.3%'`)));
+  for (const t of ['signup_attempts', 'day_aliases', 'portal_attempts', 'portal_tickets']) {
+    r = await as('ken', `select * from public.${t}`);
+    ok(`Nobody can read ${t} from the apps`, !!r.error);
+  }
+
+  // Portal: 5 wrong tries.
+  const tryIt = async (email) => (await one(`select public.portal_try($1) t`, [email])).t;
+  const result = async (email, x) => (await one(`select public.portal_result($1, $2) j`, [email, x])).j;
+  let j;
+  for (let i = 1; i <= 5; i++) { ok(`Wrong password ${i}: may try`, (await tryIt('Ken@example.com')) === null); j = await result('ken@example.com', 'wrong'); if (i === 4) ok('...1 try left after 4', j.left === 1 && !j.locked_until); }
+  ok('5 wrong passwords: locked, and an email is due', !!j.locked_until && j.notify === true, JSON.stringify(j));
+  ok('...about 15 minutes', Math.abs(new Date(await tryIt('ken@example.com')) - Date.now() - 15 * 60e3) < 60e3);
+  const hook = async (id, method) => (await one(`select public.access_token_hook($1) j`, [JSON.stringify({ user_id: id, authentication_method: method, claims: { aal: 'aal1' } })])).j;
+  ok('Locked: the right password does not work either', !!(await hook(ID.ken, 'password')).error);
+  ok('...the reset link and the code do', !(await hook(ID.ken, 'recovery')).error && !(await hook(ID.ken, 'totp')).error);
+  await db.exec(`update public.portal_attempts set locked_until = now() - interval '1 second'`);
+  ok('After the lock a new try is possible', (await tryIt('ken@example.com')) === null);
+  ok('...the password works once, through the portal', !(await hook(ID.ken, 'password')).error && !!(await hook(ID.ken, 'password')).error);
+  await result('ken@example.com', 'ok');
+  for (let i = 0; i < 5; i++) await tryIt('ken@example.com');
+  ok('5 tries at the same moment: the 6th is refused', (await tryIt('ken@example.com')) !== null);
+  await result('ken@example.com', 'ok');
+  ok('Employees and Dina sign in as before', !(await hook(ID.dina, 'password')).error);
+  for (let i = 0; i < 5; i++) { await tryIt('nobody@gmail.com'); j = await result('nobody@gmail.com', 'wrong'); }
+  ok('Another email locks the same way, without an email to Ken', !!j.locked_until && j.notify === false);
+  r = await as(null, `select public.portal_result('ken@example.com', 'ok')`);
+  ok('Nobody can clear the tries from outside', !!r.error);
+
+  // Portal: the code.
+  aal = 'aal1';
+  r = await as('ken', `select state from public.my_account_state()`);
+  ok('Super Admin without the code: the portal asks for it', val(r, 'state') === 'needs_code', r.error);
+  r = await as('ken', `select count(*)::int n from public.profiles`);
+  ok('...and the database shows nothing', val(r, 'n') === 0, r.error);
+  r = await as('ken', `select public.work_pay_snapshot(null, null)`);
+  ok('...and no function works', r.error?.includes('NOT_SUPER_ADMIN'), r.error);
+  r = await as('dina', `select state from public.my_account_state()`);
+  ok('Dina needs no code', val(r, 'state') === 'active', r.error);
+  aal = 'aal2';
+  r = await as('ken', `select count(*)::int n from public.profiles`);
+  ok('With the code everything works', val(r, 'n') > 1, r.error);
+}
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
 process.exit(failures ? 1 : 0);

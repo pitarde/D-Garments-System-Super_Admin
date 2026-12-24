@@ -179,16 +179,16 @@ export function Shell({ me }) {
                   type="button"
                   className={`side-item${tab === id ? ' side-item-on' : ''}`}
                   aria-current={tab === id ? 'page' : undefined}
-                  aria-label={count > 0 ? `${t(x.label)} (${t('newCount', { count })})` : undefined}
                   onClick={() => openTab(id)}
                 >
                   <span aria-hidden="true" className="side-icon">
                     <Icon name={tabIcon(x, tab === id)} size={22} />
                   </span>
-                  <span className="side-label">{t(x.label)}</span>
+                  <span className="side-label">{t(x.label)}</span>{' '}
                   {count > 0 && (
-                    <span className="count-badge" aria-hidden="true">
-                      {count > 99 ? '99+' : count}
+                    <span className="count-badge">
+                      {count > 99 ? '99+' : count}{' '}
+                      <span className="visually-hidden">{t('newWord')}</span>
                     </span>
                   )}
                 </button>
@@ -201,7 +201,7 @@ export function Shell({ me }) {
           <button
             type="button"
             className="side-item"
-            aria-label={t('languageLabel')}
+            aria-label={`${t('languageLabel')}: ${lang === 'en' ? 'English' : 'Filipino'}`}
             onClick={() => setLang(lang === 'en' ? 'fil' : 'en')}
           >
             <span aria-hidden="true" className="side-icon">

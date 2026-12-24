@@ -349,10 +349,18 @@ export function DialogHost({ children }) {
           setStack((s) => s.filter((d) => d.key !== key));
           resolve(result);
         };
-        setStack((s) => [...s, { key, render, close }]);
+        setStack((s) => [...s, { key, render, close, resolve }]);
       }),
     [],
   );
+
+  // Logged out: nothing that was open may stay on the screen.
+  const closeAll = useCallback(() => {
+    setStack((s) => {
+      s.forEach((d) => d.resolve(undefined));
+      return [];
+    });
+  }, []);
 
   const covered = stack.length > 0;
   useScrollLock(covered);
@@ -367,7 +375,7 @@ export function DialogHost({ children }) {
   }, [toast]);
 
   return (
-    <DialogHostContext.Provider value={{ open, showToast }}>
+    <DialogHostContext.Provider value={{ open, showToast, closeAll }}>
       <div inert={covered}>{children}</div>
       {stack.map((d, i) => (
         <div key={d.key} inert={i < stack.length - 1}>

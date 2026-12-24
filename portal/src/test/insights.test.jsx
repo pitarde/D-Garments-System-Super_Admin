@@ -136,3 +136,23 @@ test('Reports: download a period, and an automatic archive with its own dates', 
   expect(called(repo, 'archive')).toEqual([['archive', 'ar1']]);
   click.mockRestore();
 });
+
+test('Reports: Download backup saves one file and remembers the day', async () => {
+  localStorage.clear();
+  const names = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click() {
+    names.push(this.download);
+  });
+  URL.createObjectURL = vi.fn(() => 'blob:x');
+  URL.revokeObjectURL = vi.fn();
+  const user = userEvent.setup();
+  const repo = createFakeRepo({ session: true });
+  render(<App repo={repo} clock={() => NOW} startupLink={{ isPasswordReset: false, linkFailed: false }} />);
+  await user.click(await screen.findByRole('button', { name: 'Reports' }));
+  expect(await screen.findByText('No backup yet')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Download backup' }));
+  expect(await screen.findByText(/^Last: /)).toBeInTheDocument();
+  expect(names).toEqual(['Dinas-Garments-Backup-2026-12-20.json']);
+  expect(called(repo, 'backup')).toHaveLength(1);
+  click.mockRestore();
+});

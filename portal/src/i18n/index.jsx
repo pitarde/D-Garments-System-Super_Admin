@@ -44,12 +44,22 @@ export function useT() {
 }
 
 /** The plain-language text for a portal error. */
-export function errorText(t, error) {
+export function errorText(t, problem) {
+  // Sign-in errors can carry the tries left or the end of the lock.
+  const { error, left, until } = typeof problem === 'object' && problem ? problem : { error: problem };
   switch (error) {
+    case PortalError.locked:
+      return t('errorLocked', {
+        time: new Date(until).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' }),
+      });
+    case PortalError.wrongCode:
+      return t('errorWrongCode');
+    case PortalError.idle:
+      return t('errorIdle');
     case PortalError.noInternet:
       return t('errorNoInternet');
     case PortalError.wrongLogin:
-      return t('errorWrongLogin');
+      return left ? `${t('errorWrongLogin')} ${t('triesLeft', { count: left })}` : t('errorWrongLogin');
     case PortalError.notSuperAdmin:
       return t('errorNotSuperAdmin');
     case PortalError.alreadyRegistered:

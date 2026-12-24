@@ -7,6 +7,10 @@ import { createSupabaseRepository } from './lib/repository.js';
 import { App } from './App.jsx';
 import './styles.css';
 
+// The browser's Back button may bring back a frozen copy of the portal after
+// Log out: load it fresh, which asks for the sign-in.
+window.addEventListener('pageshow', (e) => e.persisted && window.location.reload());
+
 const root = createRoot(document.getElementById('root'));
 
 if (!isSupabaseConfigured) {

@@ -15,6 +15,10 @@ export const PortalError = {
   hasHistory: 'hasHistory',
   serverFunction: 'serverFunction',
   resetLinkInvalid: 'resetLinkInvalid',
+  // Sign-in protection (Ken, 2026-12-24)
+  locked: 'locked',
+  wrongCode: 'wrongCode',
+  idle: 'idle',
   nameTaken: 'nameTaken',
   requestWaiting: 'requestWaiting',
   // Module 3 – catalog and prices
@@ -28,8 +32,9 @@ export const PortalError = {
 };
 
 export class PortalException extends Error {
-  constructor(error, detail) {
+  constructor(error, detail, info) {
     super(detail ?? error);
+    this.info = info;
     this.error = error;
     this.detail = detail;
   }
@@ -61,6 +66,9 @@ export const FieldLimits = {
   catalogName: 60,
   price: 9,
 };
+
+/** An error of the sign-in with its details: { error, left } or { error, until }. */
+export const errorInfo = (e) => (e?.info ? { error: e.error, ...e.info } : e.error);
 
 export const emailPattern = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 /** Philippine mobile number (Ken, 2026-12-23): 11 digits, "0917 123 4567". */

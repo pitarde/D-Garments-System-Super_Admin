@@ -130,7 +130,7 @@ button {
 }
 .btn-text {
   background: none;
-  color: var(--teal);
+  color: #10736f;
   padding: 0 6px;
   min-height: 36px;
 }
@@ -2563,4 +2563,37 @@ textarea.input {
   background: #eef2f6;
   color: var(--muted);
   font-size: 13px;
+}
+
+/* -------------------------------------------- the code (second step, 2026-12-24) */
+.code-steps {
+  margin: 0 0 16px;
+  padding-left: 20px;
+  color: var(--muted);
+  display: grid;
+  gap: 6px;
+}
+.code-qr {
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  margin-bottom: 8px;
+  min-height: 200px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.code-qr img {
+  width: 176px;
+  height: 176px;
+}
+.code-secret {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.code-secret code {
+  color: var(--ink);
+  font-weight: 700;
 }

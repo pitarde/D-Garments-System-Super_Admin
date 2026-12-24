@@ -165,7 +165,7 @@ export function AuditPage({ version }) {
                     >
                       <KindChip kind={x.kind} />
                       <span className="feed-text">
-                        <b>{x.subject}</b>
+                        <b>{x.subject || t('deletedPerson')}</b>
                         <span>{describe(x, roleNames).title}</span>
                       </span>
                       <span className="feed-who">
@@ -205,7 +205,7 @@ function AuditDialog({ item, text, actor, onClose }) {
     <div className="price-box audit-top">
       <KindChip kind={item.kind} />
       <span className="stack">
-        <b>{item.subject}</b>
+        <b>{item.subject || t('deletedPerson')}</b>
         <span>{text.title}</span>
         <span className="small">
           {actor} · {f.stamp(item.at)}

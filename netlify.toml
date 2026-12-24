@@ -1,0 +1,12 @@
+# Netlify (free plan): builds the portal. Headers and links: portal/public/.
+# In Netlify set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY (the same
+# two values as portal/.env.local; never the secret key).
+[build]
+  base = "portal"
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+  # These two are public by design (they are in every copy of the portal).
+  SECRETS_SCAN_OMIT_KEYS = "VITE_SUPABASE_URL,VITE_SUPABASE_PUBLISHABLE_KEY"

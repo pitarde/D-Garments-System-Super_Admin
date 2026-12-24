@@ -55,6 +55,14 @@ Every new or changed page, card or dialog of the portal must pass this check bef
 - Sign-in: `.auth-page` (brand | form). **Slides between two views are solid, never with a fade (Ken, 2026-12-24):** both move their whole width at the same speed (`.auth-enter` / `.auth-leave`), and the old one keeps its content until it is out of sight.
 - `.segmented` = Ken's filter style everywhere: white bar, the chosen one navy with white text.
 
+## Sign-in protection (Ken, 2026-12-24)
+- **15 minutes without an action = logged out** (`lib/idle.js`, `auth/IdleGuard.jsx`), with a warning in the last minute; also after a refresh or sleep. Logging out closes every open window (`closeAll`).
+- **The sign-in belongs to one browser tab** (sessionStorage). The portal has ONE address (`/`): any other link shows `NotFoundPage` and reads nothing; Netlify answers 404 (`public/_redirects`). New pages stay inside the Shell, never as an own address without a decision of Ken.
+- **5 wrong passwords = 15 minutes locked + email to Ken:** server function `portal-login` with `portal_try` / `portal_result`; the hook `access_token_hook` (switched on in the Supabase dashboard) refuses the Super Admin's password anywhere else.
+- **Code of the authenticator app** (`CodePage.jsx`): without it `app_role()` is null for the Super Admin, so the database shows nothing. Lost phone: remove the factor in the Supabase dashboard (Authentication > Users).
+- Protection headers: `public/_headers`. A new outside address (font, API) must be added to its Content-Security-Policy.
+- Tests: `test/security.test.jsx` and the last part of `supabase/tests/rules_test.mjs`.
+
 ## Project rules
 - **First sign-in (Ken, 2026-12-24):** no generated passwords. A new account gets a secret random password on the server (never shown, stored or emailed; it blocks anyone who registered that Gmail earlier), the person signs in with Google and the app makes them set their own. "Forgot password" is the way back in. The "account ready" email is short, plain text, without a password or link, to stay out of Spam: keep it so.
 - **SECURITY – account data separation (Ken, M4-09, 2026-12-21, "save this always"):** one person's data must never show to another account on the same phone or browser (in the app: providers watch `signedInUserIdProvider`). The portal has one Super Admin today; if more portal users come, apply the same rule.

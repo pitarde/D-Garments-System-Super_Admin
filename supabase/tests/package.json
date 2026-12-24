@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "description": "Runs the Supabase migrations in an in-memory Postgres (PGlite) and checks the security and business rules per role.",
-  "scripts": { "test": "node rules_test.mjs" },
+  "scripts": { "test": "node rules_test.mjs && node launch_test.mjs" },
   "devDependencies": { "@electric-sql/pglite": "^0.3.0" }
 }

@@ -150,7 +150,7 @@ test('Reset links are recognised in every form Supabase sends back', () => {
 
 test('Language switch: English <-> Filipino', async () => {
   const { user } = renderPortal();
-  await user.click(await screen.findByRole('button', { name: 'Language' }));
+  await user.click(await screen.findByRole('button', { name: /^Language/ }));
   expect(await screen.findByText('Mag-sign in sa portal')).toBeInTheDocument();
 });
 

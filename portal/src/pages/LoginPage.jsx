@@ -51,7 +51,7 @@ export function LoginPage({ recovery = false, initialError = null }) {
         <button
           type="button"
           className="btn btn-outline auth-lang"
-          aria-label={t('languageLabel')}
+          aria-label={`${t('languageLabel')}: ${lang === 'en' ? 'English' : 'Filipino'}`}
           onClick={() => setLang(lang === 'en' ? 'fil' : 'en')}
         >
           <Icon name="language" size={18} />
@@ -79,7 +79,7 @@ export function LoginPage({ recovery = false, initialError = null }) {
 }
 
 /** Navy side with the logo, one line about the portal and a sewn seam. */
-function Brand() {
+export function Brand() {
   const { t } = useLanguage();
   return (
     <aside className="auth-brand">

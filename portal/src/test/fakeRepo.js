@@ -44,6 +44,15 @@ export function createFakeRepo(overrides = {}) {
       if (password !== 'Correct-Password1!') throw new PortalException(PortalError.wrongLogin);
       repo.session = true;
     },
+    // The code of the authenticator app: tests set repo.code.
+    code: { needed: false, enrolled: true },
+    codeState: async () => repo.code,
+    startCode: async () => ({ factorId: 'f1', qr: 'data:image/svg+xml;utf8,<svg/>', secret: 'ABCD1234' }),
+    enterCode: async (code, factorId) => {
+      repo.calls.push(['enterCode', code, factorId]);
+      if (code !== '123456') throw new PortalException(PortalError.wrongCode);
+      repo.code = { needed: false, enrolled: true };
+    },
     signOut: async () => {
       repo.session = false;
       repo.calls.push(['signOut']);
@@ -319,6 +328,10 @@ export function createFakeRepo(overrides = {}) {
       archivesFromJson({ next_from: '2026-12-14', next_to: '2027-01-03', archives: [
         { id: 'ar1', from: '2026-11-23', to: '2026-12-13', created_at: '2026-12-13T16:20:00Z',
           summary: { pieces: 900, amount: 810.5, paid: 700 } }] }),
+    backup: async () => {
+      repo.calls.push(['backup']);
+      return { app: 'd-garments', version: 1, tables: {} };
+    },
     archive: async (id) => {
       repo.calls.push(['archive', id]);
       return reportFromJson({ ...repo.reportJson, from: '2026-11-23', to: '2026-12-13' });

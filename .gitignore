@@ -12,6 +12,10 @@ portal/node_modules/
 portal/dist/
 portal/.env.local
 
+# Backups and restore files hold personal data: never commit them
+Dinas-Garments-Backup-*.json
+*restore*.sql
+
 # Supabase CLI temp files and database test tool packages
 supabase/.temp/
 supabase/tests/node_modules/

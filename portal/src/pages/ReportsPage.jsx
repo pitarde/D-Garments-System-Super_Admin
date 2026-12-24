@@ -5,7 +5,7 @@ import { peso } from '../lib/models.js';
 import { manilaDate, periodRange } from '../lib/oversight.js';
 import { mapPortalError } from '../lib/repository.js';
 import { reportExcel, reportFileName, reportPdf, reportSections, saveBlob } from '../lib/reportFiles.js';
-import { KpiCards, NoticeBox, Skeleton, Spinner, useDialogs, useMore } from '../components/ui.jsx';
+import { KpiCards, NoticeBox, Skeleton, Spinner, StatusBadge, useDialogs, useMore } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 import { PageHead } from './Shell.jsx';
 import { PeriodSelect, useFormats } from './oversightParts.jsx';
@@ -63,6 +63,7 @@ export function ReportsPage({ version }) {
       <div className="ov-grid">
         <Download report={r} ready={ready} busy={busy} make={make} />
         <Archives version={version} today={today} busy={busy} make={make} />
+        <Backup today={today} />
       </div>
     </div>
   );
@@ -106,6 +107,55 @@ function Download({ report: r, ready, busy, make }) {
       <div className="rep-buttons">
         {button('xlsx', 'btn-outline', t('repExcel'))}
         {button('pdf', 'btn-primary', t('repPdf'))}
+      </div>
+    </section>
+  );
+}
+
+const BACKUP_KEY = 'portal-last-backup';
+
+/**
+ * Ken's own backup (2026-12-24): the free Supabase plan has none. One file
+ * with every record; the card reminds him after 7 days. The date is kept in
+ * this browser only.
+ */
+function Backup({ today }) {
+  const { t } = useLanguage();
+  const f = useFormats();
+  const repo = useRepo();
+  const { showToast } = useDialogs();
+  const [last, setLast] = useState(() => window.localStorage.getItem(BACKUP_KEY));
+  const [busy, setBusy] = useState(false);
+  const late = !last || daysCounted(last, today) > 8;
+  const download = async () => {
+    setBusy(true);
+    try {
+      const data = await repo.backup();
+      saveBlob(new Blob([JSON.stringify(data)], { type: 'application/json' }), `Dinas-Garments-Backup-${today}.json`);
+      window.localStorage.setItem(BACKUP_KEY, today);
+      setLast(today);
+      showToast(t('backupSaved'));
+    } catch (e) {
+      const error = mapPortalError(e).error;
+      showToast(error === 'generic' ? t('repFailed') : errorText(t, error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="ov-card wide" aria-labelledby="rep-backup">
+      <div className="ov-head">
+        <h2 id="rep-backup">{t('backupTitle')}</h2>
+        <StatusBadge kind={late ? 'pending' : 'ok'}>
+          {last ? t('backupLast', { date: f.longDay(last) }) : t('backupNever')}
+        </StatusBadge>
+      </div>
+      <p className="list-note">{t('backupHelp')}</p>
+      <div className="rep-buttons">
+        <button type="button" className="btn btn-outline" disabled={busy} aria-busy={busy} onClick={download}>
+          {busy ? <Spinner /> : <Icon name="download" size={18} />}
+          {busy ? t('repMaking') : t('backupButton')}
+        </button>
       </div>
     </section>
   );

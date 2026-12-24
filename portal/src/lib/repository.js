@@ -124,16 +124,58 @@ export function createSupabaseRepository(db) {
 
     signIn: (email, password) =>
       run(async () => {
-        check(await db.auth.signInWithPassword({ email, password }));
-        const rows = check(await db.rpc('my_account_state'));
-        const row = rows?.[0];
-        if (row?.state !== 'active' || row?.role !== Role.superAdmin) {
-          await db.auth.signOut();
-          throw new PortalException(PortalError.notSuperAdmin);
+        // The server function counts the wrong tries (5, then 15 minutes).
+        const { data, error } = await db.functions.invoke('portal-login', { body: { email, password } });
+        if (error) {
+          if (error.name === 'FunctionsFetchError') throw new PortalException(PortalError.noInternet);
+          const d = await Promise.resolve(error.context?.json?.()).catch(() => null);
+          if (d?.code === 'WRONG_LOGIN') throw new PortalException(PortalError.wrongLogin, null, { left: d.left });
+          if (d?.code === 'LOCKED') throw new PortalException(PortalError.locked, null, { until: d.until });
+          if (d?.code === 'NOT_SUPER_ADMIN') throw new PortalException(PortalError.notSuperAdmin);
+          throw new PortalException(PortalError.generic, d?.code);
         }
+        check(await db.auth.setSession(data));
       }),
 
-    signOut: () => run(async () => check(await db.auth.signOut())),
+    // ------------------------------------------ the code (authenticator app)
+    /** { needed, enrolled }: must the code still be typed; is a phone connected. */
+    codeState: () =>
+      run(async () => {
+        const level = check(await db.auth.mfa.getAuthenticatorAssuranceLevel());
+        if (level.currentLevel === 'aal2') return { needed: false, enrolled: true };
+        const factors = check(await db.auth.mfa.listFactors());
+        return { needed: true, enrolled: factors.totp.length > 0 };
+      }),
+
+    /** First time: the QR code and the key to connect the phone. */
+    startCode: () =>
+      run(async () => {
+        const factors = check(await db.auth.mfa.listFactors());
+        for (const f of factors.all.filter((x) => x.status !== 'verified')) {
+          check(await db.auth.mfa.unenroll({ factorId: f.id })); // an unfinished earlier start
+        }
+        const made = check(
+          await db.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Super Admin', issuer: "Dina's Garments" }),
+        );
+        return { factorId: made.id, qr: made.totp.qr_code, secret: made.totp.secret };
+      }),
+
+    enterCode: (code, factorId) =>
+      run(async () => {
+        const id = factorId ?? check(await db.auth.mfa.listFactors()).totp[0]?.id;
+        const { error } = await db.auth.mfa.challengeAndVerify({ factorId: id, code });
+        if (error?.code === 'mfa_verification_failed') throw new PortalException(PortalError.wrongCode);
+        if (error) throw error;
+      }),
+
+    /** Always ends the sign-in in this tab, also without internet. */
+    async signOut() {
+      const { error } = await db.auth.signOut().catch((e) => ({ error: e }));
+      if (error) await db.auth.signOut({ scope: 'local' }).catch(() => {});
+      Object.keys(window.sessionStorage)
+        .filter((k) => k.startsWith('sb-'))
+        .forEach((k) => window.sessionStorage.removeItem(k));
+    },
 
     // `reset=1` lets the portal recognise the link when it opens (S1-07).
     sendPasswordReset: (email) =>
@@ -300,6 +342,9 @@ export function createSupabaseRepository(db) {
 
     /** The automatic 3-weekly archives (newest first) and the next dates. */
     archives: () => run(async () => archivesFromJson(check(await db.rpc('archive_list')))),
+
+    /** Every record, for the Download backup button (Super Admin only). */
+    backup: () => run(async () => check(await db.rpc('backup_data'))),
 
     /** One archive's full report, as it was saved. */
     archive: (id) => run(async () => reportFromJson(check(await db.rpc('archive_get', { p_id: id })))),

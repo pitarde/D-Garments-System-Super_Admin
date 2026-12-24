@@ -14,6 +14,12 @@ The database for **both** the Android app and this portal. Only these SQL files 
 | `migrations/20261217000004_temporary_passwords.sql` | Temporary passwords (Ken, 2026-12-17): `profiles.must_change_password` mark (set by the server function for every new account; since 2026-12-24 no password is shown or emailed) and `password_changed()` so a person clears only their own mark after setting their own password. Applied 2026-12-17 through the Supabase connector. |
 | `migrations/20261224000001_packing_is_fold.sql` | Ken 2026-12-24: the operation Packing is called Fold (same operation, price and job roles). Applied 2026-12-24 through the Supabase connector. |
 | `migrations/20261224000002_role_locked_while_waiting.sql` | Ken 2026-12-24: role and job role can't change while the employee has a payment request waiting (`REQUEST_WAITING`). Applied 2026-12-24 through the Supabase connector. |
+| `migrations/20261224000003_audit_fixes.sql` | Audit fixes, Ken 2026-12-24: unpaid work of deactivated people goes to Dina, two phones on one day, paid lines keep their price, details of deleted people leave the audit log, sign-up limit, smaller snapshots, indexes. |
+| `migrations/20261224000004_portal_sign_in.sql` | Portal sign-in, Ken 2026-12-24: 5 wrong tries, the token hook, and the code of the authenticator app for the Super Admin. |
+| `migrations/20261224000005_launch_rules_and_backup.sql` | For real use: Time in from 5:00 AM, no second Time in, `backup_data()` for the portal. |
+| `launch/wipe_test_data.sql` | LAUNCH DAY ONLY: deletes all accounts except the Super Admin and all their data. |
+| `backup/restore.mjs` | Turns a downloaded backup into SQL for an empty project. |
+| `functions/portal-login/index.ts` | Server function: the portal's password sign-in, counts wrong tries, locks for 15 minutes and emails Ken. Shares `_shared/mail.ts`. |
 | `functions/admin-accounts/index.ts` | Server function (Super Admin only): approve a request, create an account, delete an account without history; sends the "account ready" email via Gmail (no password in it since 2026-12-24: first sign-in is with Google). Deploy: see `Sprint-1-Setup-Guide.md` in the docs folder. |
 | `checks/sprint0_check.sql` | Read-only check; every row should say PASS. |
 

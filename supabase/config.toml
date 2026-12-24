@@ -4,3 +4,7 @@ project_id = "d-garments"
 [functions.admin-accounts]
 # The function checks the caller's sign-in itself (Super Admin only).
 verify_jwt = true
+
+[functions.portal-login]
+# Called before anyone is signed in; it checks the password itself.
+verify_jwt = false

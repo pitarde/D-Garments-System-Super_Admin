@@ -1,5 +1,6 @@
 // D-Garments System – server function "admin-accounts" (Sprint 1)
-// Only the Super Admin may call it (checked on every call).
+// Only the Super Admin may call it, signed in with the code of the authenticator
+// app (checked on every call).
 // Actions:
 //   approve_request  { request_id, full_name? } -> creates an Employee account from a Sign-up
 //                      request (full_name = the name approved in the Review window)
@@ -15,7 +16,7 @@
 // The Supabase secret (service role) key exists only here, on the server.
 
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
-import nodemailer from "npm:nodemailer@6";
+import { sendMail } from "../_shared/mail.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -219,28 +220,17 @@ async function deleteAccount(asCaller: SupabaseClient, admin: SupabaseClient, pr
     throw new Fail(409, "HAS_HISTORY",
       "This account is still linked to other records, so it cannot be deleted. Deactivate it instead.");
   }
-  await admin.auth.admin.deleteUser(profileId);
+  const { error: delU } = await admin.auth.admin.deleteUser(profileId);
+  if (delU) console.error("sign-in account not deleted", delU.message);
   return { ok: true };
 }
 
 // Short, plain and without a password or link: what Gmail expects from a
 // person, not from a phishing email.
-async function sendReadyEmail(to: string, name: string): Promise<boolean> {
-  const user = Deno.env.get("GMAIL_USER")?.trim();
-  const pass = Deno.env.get("GMAIL_APP_PASSWORD")?.replace(/\s+/g, "");
-  if (!user || !pass) {
-    console.error("email skipped: GMAIL_USER or GMAIL_APP_PASSWORD secret is missing");
-    return false;
-  }
-  try {
-    const transport = nodemailer.createTransport({
-      host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass },
-    });
-    const info = await transport.sendMail({
-      from: `Dina's Garments <${user}>`,
-      to,
-      subject: "Your Dina's Garments account is ready",
-      text:
+function sendReadyEmail(to: string, name: string): Promise<boolean> {
+  return sendMail(
+    to,
+    "Your Dina's Garments account is ready",
 `Hi ${name},
 
 Your Dina's Garments account is ready.
@@ -251,16 +241,5 @@ Buksan ang app, pindutin ang bilog na Google button at piliin ang Gmail na ito. 
 
 Dina's Garments
 `,
-    });
-    // Logged every time so a missing email can be traced (Ken, 2026-12-17).
-    console.log("email sent", JSON.stringify({
-      to, accepted: info.accepted, rejected: info.rejected,
-      response: info.response, messageId: info.messageId,
-    }));
-    if ((info.rejected ?? []).length > 0) return false;
-    return true;
-  } catch (e) {
-    console.error("email failed", String(e), (e as { code?: string })?.code ?? "");
-    return false;
-  }
+  );
 }

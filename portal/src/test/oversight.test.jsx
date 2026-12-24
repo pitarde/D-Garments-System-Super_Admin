@@ -51,7 +51,7 @@ test('M4-10: red counts on the menu; opening a page clears its count', async () 
   expect(menu('Audit trail').querySelector('.count-badge')).toBeNull();
   expect(menu('Catalog').querySelector('.count-badge')).toBeNull();
   expect(within(menu('Accounts')).getByText('1')).toHaveClass('count-badge');
-  expect(menu('Sign-up requests')).toHaveAccessibleName('Sign-up requests (2 new)');
+  expect(menu('Sign-up requests')).toHaveAccessibleName('Sign-up requests 2 new');
   await user.click(menu('Work & pay'));
   await screen.findByRole('heading', { name: 'Work & pay' });
   expect(within(menu('Work & pay')).queryByText('3')).toBeNull();
