@@ -591,6 +591,8 @@
   "unpaidPayBy": "Paraan ng bayad: {method}",
   "itemDeleted": "Binura ang {name}.",
   "imageWord": "Larawan",
+  "viewImage": "Tingnan",
+  "viewImageOf": "Tingnan ang larawan ng {name}",
   "addImage": "Magdagdag ng larawan",
   "changeImage": "Palitan ang larawan",
   "removeImage": "Alisin ang larawan",

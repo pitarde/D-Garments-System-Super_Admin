@@ -591,6 +591,8 @@
   "unpaidPayBy": "Paid by: {method}",
   "itemDeleted": "{name} deleted.",
   "imageWord": "Image",
+  "viewImage": "View",
+  "viewImageOf": "View image of {name}",
   "addImage": "Add image",
   "changeImage": "Change image",
   "removeImage": "Remove image",

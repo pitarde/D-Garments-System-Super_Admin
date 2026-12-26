@@ -45,7 +45,7 @@ test('An existing style gets an image: preview, save, change and remove', async 
   expect(await screen.findByText('Image saved.')).toBeInTheDocument();
   expect(called(repo, 'setImage')).toEqual([['setImage', 'style', 's1', small]]);
 
-  await user.click(await table().findByRole('button', { name: 'Image: Polo Straight' }));
+  await user.click(await table().findByRole('button', { name: 'View image of Polo Straight' }));
   const again = within(screen.getByRole('dialog', { name: 'Image of Polo Straight' }));
   expect(await again.findByRole('img')).toBeInTheDocument();
   expect(again.getByRole('button', { name: 'Change image' })).toBeInTheDocument();
@@ -74,7 +74,7 @@ test('An existing operation too; Cancel drops the preview; an unreadable file sa
 
 test('An image that cannot be loaded: a message and Try again', async () => {
   const { repo, user } = await openCatalog((r) => (r.styles[0].image = 's1/9.jpg'));
-  await user.click(table().getByRole('button', { name: 'Image: Polo Straight' }));
+  await user.click(table().getByRole('button', { name: 'View image of Polo Straight' }));
   expect(await screen.findByText('The image could not be loaded.')).toBeInTheDocument();
   repo.files['s1/9.jpg'] = small;
   await user.click(screen.getByRole('button', { name: 'Try again' }));

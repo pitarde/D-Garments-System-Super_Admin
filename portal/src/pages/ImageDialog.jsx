@@ -124,7 +124,7 @@ export function ImageDialog({ kind, item, onClose }) {
               disabled={busy != null}
               onClick={() => input.current?.click()}
             >
-              {busy ? <Spinner /> : <Icon name="image_outlined" size={20} />}{' '}
+              {busy ? <Spinner /> : !item.image && <Icon name="add" size={20} />}{' '}
               {t(item.image ? 'changeImage' : 'addImage')}
             </button>
           </>
@@ -165,18 +165,18 @@ export function ImageDialog({ kind, item, onClose }) {
   );
 }
 
-/** Opens it from a row: "Add image", or "Image" when there is one. */
+/** Opens it from a row: "+ Add image", or "View" when there is one (Ken, 2026-12-26). */
 export function ImageButton({ item, onClick }) {
   const { t } = useLanguage();
-  const label = t(item.image ? 'imageWord' : 'addImage');
+  const label = t(item.image ? 'viewImage' : 'addImage');
   return (
     <button
       type="button"
       className={`btn btn-outline btn-image${item.image ? ' has-image' : ''}`}
-      aria-label={`${label}: ${item.name}`}
+      aria-label={item.image ? t('viewImageOf', { name: item.name }) : `${label}: ${item.name}`}
       onClick={onClick}
     >
-      <Icon name="image_outlined" size={18} /> {label}
+      {!item.image && <Icon name="add" size={18} />} {label}
     </button>
   );
 }
