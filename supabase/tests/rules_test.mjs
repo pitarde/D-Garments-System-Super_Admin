@@ -917,6 +917,9 @@ ok('Apps cannot start an archive themselves', !!r.error);
   for (const who of ['vina', 'dina']) ok(`${who} cannot delete from the catalog`, (await del(who, 'operation', never)).error?.includes('NOT_SUPER_ADMIN'));
   r = await as('ken', `select public.sa_save_style(null, 'Added by accident') id`);
   const oops = val(r, 'id');
+  // Somebody is recording (Ken, 2026-12-26): nothing can be deleted, switching off can.
+  ok('While somebody is recording nothing is deleted', (await del('ken', 'style', oops)).error?.includes('SOMEONE_RECORDING') && (await del('ken', 'operation', never)).error?.includes('SOMEONE_RECORDING'));
+  await db.exec(`update public.work_days set status = 'recorded', time_out = time_in, zero_reason = 'Test' where status = 'recording'`);
   ok('A style nobody used is deleted at once', !(await del('ken', 'style', oops)).error);
   ok('An operation nobody used is deleted at once', !(await del('ken', 'operation', never)).error && !(await one(`select is_active a from public.operations where id = $1`, [never])).a);
   ok('Used: delete only after Switch off (operation)', (await del('ken', 'operation', zip)).error?.includes('SWITCH_OFF_FIRST'));
@@ -1112,6 +1115,103 @@ ok('Apps cannot start an archive themselves', !!r.error);
   await db.query(`update public.profiles set is_active = true where id = $1`, [ID.dina]);
   ok('The only active Admin cannot be deleted', (await del('ken', 'dina')).error?.includes('LAST_ADMIN'));
   ok('A real account still needs its sign-in', !!(await db.query(`delete from auth.users where id = $1`, [ID.dina]).then(() => null, (e) => e)));
+}
+
+// ---------- Work from before a switch-off (Ken, 2026-12-26) ----------
+{
+  const one = async (sql, p = []) => (await db.query(sql, p)).rows[0];
+  const role = async (n) => (await one(`select id from public.job_roles where name = $1`, [n])).id;
+  ID.olga = '00000000-0000-0000-0000-0000000000f1';
+  await db.query(`insert into auth.users values ($1, 'olga@gmail.com')`, [ID.olga]);
+  await db.query(`insert into public.profiles (id, username, full_name, role, worker_type, job_role_id, email) values ($1, 'Olga', 'Olga', 'employee', 'inside', $2, 'olga@gmail.com')`, [ID.olga, await role('All Around')]);
+  let minute = 0;
+  const at = (m) => new Date(clockMs + m * 60e3).toISOString();
+  const clock = async (m) => { minute = m; await db.exec(`update public.test_clock set at = '${at(m)}'`); };
+  await clock(0);
+  const today = (await one(`select public.manila_today()::text d`)).d;
+  const style = val(await as('ken', `select public.sa_save_style(null, 'Test Vest') id`), 'id');
+  const add = async (name, price = 2) => {
+    const id = val(await as('ken', `select public.sa_save_operation(null, $1, $2, '{}') id`, [style, name]), 'id');
+    if (price) await as('ken', `select public.sa_set_price($1, $2, $3)`, [id, price, today]);
+    return id;
+  };
+  const lining = await add('Lining'), collar = await add('Collar'), hem = await add('Hem V'), bare = await add('No price yet', 0), spare = await add('Spare');
+  const off = (id, on = false) => as('ken', `select public.sa_set_operation_active($1, $2)`, [id, on]);
+  const drop = (id) => as('ken', `select public.sa_delete_operation($1)`, [id]);
+  const save = (n, op, pieces, m) => as('olga', `select public.save_line($1, $2, $3, $4, $5)`, [uuid(n), day, op, pieces, at(m)]);
+  const pieces = async (n) => (await one(`select pieces p from public.output_lines where id = $1`, [uuid(n)]))?.p;
+
+  const day = val(await as('olga', `select public.time_in() id`), 'id');
+  await save(980, lining, 100, 0);
+  await clock(10);
+  for (const x of [lining, collar, bare]) await off(x);
+  await clock(30);
+  r = await save(980, lining, 10, 30);
+  ok('Switched off: the employee corrects the pieces of a saved line', !r.error && (await pieces(980)) === 10, r.error);
+  r = await save(981, collar, 5, 5);
+  ok('Typed before the switch-off, arrives after it: accepted', !r.error && (await pieces(981)) === 5, r.error);
+  r = await save(982, collar, 5, 20);
+  ok('Typed after the switch-off: refused', r.error?.includes('OPERATION_NOT_ALLOWED'), r.error);
+  r = await save(980, collar, 10, 30);
+  ok('...also changing a saved line into it', r.error?.includes('OPERATION_NOT_ALLOWED') && (await pieces(980)) === 10, r.error);
+  r = await as('olga', `select public.save_line($1, $2, $3, 5)`, [uuid(983), day, collar]);
+  ok('...also without a time', r.error?.includes('OPERATION_NOT_ALLOWED'), r.error);
+  r = await save(983, collar, 5, -20 * 1440);
+  ok('...also with an unbelievable time', r.error?.includes('OPERATION_NOT_ALLOWED'), r.error);
+
+  await clock(35);
+  ok('Olga is still recording: not deleted', (await drop(collar)).error?.includes('SOMEONE_RECORDING'));
+  await as('olga', `select public.time_out($1)`, [day]);
+  await clock(40);
+  ok('(deleted)', !(await drop(collar)).error && !(await drop(bare)).error);
+  r = await save(984, collar, 7, 6);
+  ok('Deleted later: typed before the switch-off is still accepted', !r.error, r.error);
+  r = await save(984, collar, 8, 30);
+  ok('...and can be corrected', !r.error && (await pieces(984)) === 8, r.error);
+  r = await save(985, collar, 7, 20);
+  ok('...typed between switch-off and delete: refused (deleting does not move the moment)', r.error?.includes('OPERATION_NOT_ALLOWED'), r.error);
+  r = await save(986, bare, 7, 5);
+  ok('...deleted without a price: refused, it could never be paid', r.error?.includes('OPERATION_NOT_ALLOWED'), r.error);
+  r = await as('juan', `select public.save_line($1, $2, $3, 5, $4)`, [uuid(987), day, collar, at(5)]);
+  ok("...another person's day stays closed", !!r.error);
+
+  // Dina.
+  const rq = val(await as('olga', `select public.request_payment() id`), 'id');
+  const dina = (n, op, p) => as('dina', `select public.admin_save_line($1, $2, $3, $4, $5)`, [rq, day, uuid(n), op, p]);
+  const olga = async () => val(await as('dina', `select public.admin_snapshot() s`), 's').employees.find((e) => e.id === ID.olga);
+  await as('ken', `update public.profiles set is_active = true where id = $1`, [ID.dina]);
+  let list = (await olga()).catalog_off;
+  ok('Dina gets what was switched off after that day started, with its price', JSON.stringify(list.map((x) => [x.operation, Number(x.rate)])) === '[["Collar",2],["Lining",2]]', JSON.stringify(list));
+  ok('...apart from what can be chosen for new output', !JSON.stringify((await olga()).catalog).includes('Lining'));
+  r = await dina(988, lining, 3);
+  ok('Dina adds a missing line with a switched-off operation', !r.error, r.error);
+  r = await dina(989, collar, 4);
+  ok('...and with a deleted one', !r.error, r.error);
+  ok('...not without a price when it is deleted', (await dina(990, bare, 4)).error?.includes('OPERATION_NOT_ALLOWED'));
+  const again = await add('Collar', 9);
+  list = (await olga()).catalog_off;
+  ok('A new operation with the same name: Dina sees one, the new one', !list.some((x) => x.operation === 'Collar') && (await olga()).catalog.some((x) => x.operation_id === again));
+  const total = Number(val(await as('dina', `select public.admin_mark_paid($1, 'cash') t`, [rq]), 't'));
+  ok('Everything is paid with its own price', total === (10 + 5 + 8 + 3 + 4) * 2, `${total}`);
+
+  // A day after the switch-off, a whole style, and switching on again.
+  await clock(1440);
+  const next = val(await as('olga', `select public.time_in() id`), 'id');
+  await as('olga', `select public.save_line($1, $2, $3, 5)`, [uuid(991), next, hem]);
+  await clock(1450);
+  await as('ken', `select public.sa_set_style_active($1, false)`, [style]);
+  await clock(1460);
+  r = await as('olga', `select public.save_line($1, $2, $3, 6, $4)`, [uuid(992), next, spare, at(1445)]);
+  ok('A style switched off: the same rule', !r.error, r.error);
+  ok('...and new output is refused', (await as('olga', `select public.save_line($1, $2, $3, 6, $4)`, [uuid(993), next, spare, at(1455)])).error?.includes('OPERATION_NOT_ALLOWED'));
+  await as('olga', `select public.time_out($1)`, [next]);
+  const rq2 = val(await as('olga', `select public.request_payment() id`), 'id');
+  r = await as('dina', `select public.admin_save_line($1, $2, $3, $4, 1)`, [rq2, next, uuid(994), lining]);
+  ok('Dina cannot add it to a day after the switch-off', r.error?.includes('OPERATION_NOT_ALLOWED'), r.error);
+  await as('ken', `select public.sa_set_style_active($1, true)`, [style]);
+  await off(lining, true);
+  ok('Switched on again: nothing is remembered', (await one(`select count(*)::int n from public.operations where garment_id = $1 and is_active and off_at is not null`, [style])).n === 0);
+  ok('The audit trail has no technical fields', !/"(off_at|auth_id)"/.test(JSON.stringify(val(await as('ken', `select public.audit_feed(null, null) f`), 'f'))));
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');

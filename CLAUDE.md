@@ -66,6 +66,7 @@ Every new or changed page, card or dialog of the portal must pass this check bef
 
 ## Deleting, day table and unpaid output (Ken, 2026-12-26)
 - **What can be added can be deleted** (`useDelete`, `DeleteButton` in `CatalogPage.jsx`): a style or operation nobody used goes at once; a used one must be switched off first. The database only marks it (`deleted_at`): recorded output, prices, payments and reports keep it, the name can be used again, and it never comes back. Refused while unpaid work has no price (`UNPAID_NEEDS_PRICE`).
+- **Nothing is deleted while someone is recording (Ken, 2026-12-26):** `SOMEONE_RECORDING`; switching off is always possible. `off_at` (styles, operations) = since when it is off: output typed before that moment is still accepted when it arrives later, Dina can add it to a day that started before it (`could_record`, `catalog_off`), and the pieces of a saved line can always be corrected while the day is open. Deleted without a price stays refused.
 - **One day's output is always `DayTable`** (`oversightParts.jsx`), the same table as in the app: navy heading, Operation with the style under it, Pieces, Rate, Amount, sky blue Total.
 - **Unpaid output per employee** (`UnpaidDialog.jsx`, from the employee's account and from Work & pay): the records now, and the copies `save_unpaid_copies()` makes every night at 12:10 AM (kept 30 days), each as Excel. The copies are read apart from the records, so they still open when the records are damaged.
 

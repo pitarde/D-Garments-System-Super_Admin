@@ -32,6 +32,17 @@ describe('Catalog: what can be added can be deleted', () => {
     expect(called(repo, 'deleteStyle')).toEqual([['deleteStyle', 's3']]);
   });
 
+  test('while someone is recording it is not deleted, and the portal says when', async () => {
+    const { repo, user } = await openPage(/^Catalog/);
+    repo.deleteStyle = async () => {
+      throw { message: 'SOMEONE_RECORDING', code: 'P0001' };
+    };
+    await user.click(await within(await screen.findByRole('table')).findByRole('button', { name: 'Delete: Old Blouse' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText(/still recording output. Delete it when everyone has timed out/)).toBeInTheDocument();
+    expect(within(table()).getByText('Old Blouse')).toBeInTheDocument();
+  });
+
   test('an operation: unused goes at once, a used one is switched off first', async () => {
     const { repo, user } = await openPage(/^Catalog/);
     await user.click(await screen.findByRole('button', { name: 'Open: Polo Straight' }));

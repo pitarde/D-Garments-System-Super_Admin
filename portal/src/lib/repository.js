@@ -53,6 +53,7 @@ export function mapPortalError(e) {
   if (text.includes('PRICE_DATE_PAST')) return new PortalException(PortalError.priceDatePast);
   if (text.includes('PRICE_LOCKED')) return new PortalException(PortalError.priceLocked);
   if (text.includes('SWITCH_OFF_FIRST')) return new PortalException(PortalError.switchOffFirst);
+  if (text.includes('SOMEONE_RECORDING')) return new PortalException(PortalError.someoneRecording);
   if (text.includes('UNPAID_NEEDS_PRICE')) return new PortalException(PortalError.unpaidNeedsPrice);
   if (text.includes('NOT_SUPER_ADMIN')) return new PortalException(PortalError.notSuperAdmin);
   if (text.includes('RANGE_INVALID')) return new PortalException(PortalError.rangeInvalid);

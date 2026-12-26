@@ -92,6 +92,8 @@ export function errorText(t, problem) {
       return t('errorSwitchOffFirst');
     case PortalError.unpaidNeedsPrice:
       return t('errorUnpaidNeedsPrice');
+    case PortalError.someoneRecording:
+      return t('errorSomeoneRecording');
     case PortalError.rangeInvalid:
       return t('errorRangeInvalid');
     default:

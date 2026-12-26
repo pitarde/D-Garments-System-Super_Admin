@@ -30,6 +30,7 @@ export const PortalError = {
   priceLocked: 'priceLocked',
   switchOffFirst: 'switchOffFirst',
   unpaidNeedsPrice: 'unpaidNeedsPrice',
+  someoneRecording: 'someoneRecording',
   // Module 4 – oversight
   rangeInvalid: 'rangeInvalid',
 };
