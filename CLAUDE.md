@@ -53,6 +53,7 @@ Every new or changed page, card or dialog of the portal must pass this check bef
 - Reports: progress towards something = `.op-bar` with "Day {day} of {total}" (`NextArchive`); a button that is working shows `Spinner` in the icon's place.
 - Audit trail: `.feed`, `.feed-day`, `.feed-row` = a list grouped by day; `<Dialog fixed="small">` for lists that are usually short.
 - Sign-in: `.auth-page` (brand | form). **Slides between two views are solid, never with a fade (Ken, 2026-12-24):** both move their whole width at the same speed (`.auth-enter` / `.auth-leave`), and the old one keeps its content until it is out of sight.
+- **Animations: name and time always in one `animation:` line (2026-12-26).** The Netlify build compresses the styles and drops the time of a line without a name, so it breaks only online. Check motion with `npm run build`, not only `npm run dev`. Test: "The compressed styles" in `portal.test.jsx`.
 - `.segmented` = Ken's filter style everywhere: white bar, the chosen one navy with white text.
 
 ## Sign-in protection (Ken, 2026-12-24)

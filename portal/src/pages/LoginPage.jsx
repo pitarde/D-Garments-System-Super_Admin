@@ -5,8 +5,11 @@ import { NoticeBox, Spinner, TextField } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 import { FieldLimits, PasswordRules, emailPattern } from '../lib/models.js';
 
-/** How long the slide takes (styles.css: .auth-enter, .auth-leave). */
-const SLIDE_MS = 360;
+/**
+ * The slide (styles.css: .auth-enter, .auth-leave) takes 0.36 s and ends by
+ * itself; this is only for when the browser never says so.
+ */
+const SLIDE_LIMIT_MS = 720;
 
 /**
  * Super Admin sign-in, Forgot password and Set a new password (redesigned
@@ -26,14 +29,22 @@ export function LoginPage({ recovery = false, initialError = null }) {
   const stage = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
 
+  const finish = () => {
+    clearTimeout(timer.current);
+    setLeaving(null);
+    // After the old form is gone.
+    timer.current = setTimeout(
+      () => stage.current?.querySelector('.auth-view:not([inert]) h1')?.focus({ preventScroll: true }),
+      0,
+    );
+  };
+
   const switchTo = (next) => {
     setLeaving({ mode, forward: next === 'forgot' });
     setMode(next);
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      setLeaving(null);
-      stage.current?.querySelector('.auth-view:not([inert]) h1')?.focus({ preventScroll: true });
-    }, SLIDE_MS);
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    timer.current = setTimeout(finish, still ? 0 : SLIDE_LIMIT_MS);
   };
 
   const view = recovery ? 'recovery' : mode;
@@ -59,7 +70,13 @@ export function LoginPage({ recovery = false, initialError = null }) {
         </button>
         <div className="auth-stage" ref={stage}>
           {views.map((v) => (
-            <div key={v} className={`auth-view${slide(v)}`} aria-hidden={v !== view || undefined} inert={v !== view}>
+            <div
+              key={v}
+              className={`auth-view${slide(v)}`}
+              aria-hidden={v !== view || undefined}
+              inert={v !== view}
+              onAnimationEnd={(e) => leaving && v === view && e.target === e.currentTarget && finish()}
+            >
               <AuthForm
                 view={v}
                 email={email}

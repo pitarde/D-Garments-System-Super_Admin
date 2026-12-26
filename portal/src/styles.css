@@ -641,21 +641,19 @@ textarea.input {
 
 /* Sign in <-> Forgot password: one solid push, NO fade (Ken, 2026-12-24).
    Both forms move their whole width with the same speed. */
-.auth-enter,
-.auth-leave {
-  animation: 0.36s cubic-bezier(0.4, 0, 0.2, 1) both;
-}
+/* Always the name and the time together in one line: without a name the build
+   (Netlify) reads "none" and drops the time, so it worked only on the PC. */
 .auth-enter.from-right {
-  animation-name: from-right;
+  animation: from-right 0.36s cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 .auth-enter.from-left {
-  animation-name: from-left;
+  animation: from-left 0.36s cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 .auth-leave.to-left {
-  animation-name: to-left;
+  animation: to-left 0.36s cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 .auth-leave.to-right {
-  animation-name: to-right;
+  animation: to-right 0.36s cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 @keyframes from-right {
   from {
@@ -678,8 +676,8 @@ textarea.input {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .auth-enter,
-  .auth-leave {
+  .auth-view.auth-enter,
+  .auth-view.auth-leave {
     animation: none;
   }
   .auth-leave {

@@ -110,6 +110,26 @@ test('The slide is solid: its styles never fade (Ken, 2026-12-24)', async () => 
   }
 });
 
+test('The compressed styles (online) keep the time of every animation', async () => {
+  // Netlify, 2026-12-26: a time without a name became "animation: none".
+  const { readFileSync } = await import('node:fs');
+  const { transform } = await import('lightningcss');
+  const source = readFileSync('src/styles.css');
+  const built = transform({ filename: 'styles.css', code: source, minify: true }).code.toString();
+  for (const [rule, name] of [
+    ['.auth-enter.from-right', 'from-right'],
+    ['.auth-enter.from-left', 'from-left'],
+    ['.auth-leave.to-left', 'to-left'],
+    ['.auth-leave.to-right', 'to-right'],
+  ]) {
+    const body = built.split(`${rule}{`)[1].split('}')[0];
+    expect(body).toContain(name);
+    expect(body).toMatch(/\.36s/);
+  }
+  // Never a time in one place and the name in another.
+  expect(source.toString()).not.toMatch(/animation-name:/);
+});
+
 test('Opening the reset email link shows "Set a new password"; the rule is enforced', async () => {
   const repo = createFakeRepo({ session: true });
   const { user } = renderPortal({ repo, link: { isPasswordReset: true, linkFailed: false } });
