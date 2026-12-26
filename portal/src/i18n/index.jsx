@@ -86,6 +86,10 @@ export function errorText(t, problem) {
       return t('errorPriceDatePast');
     case PortalError.priceLocked:
       return t('errorPriceLocked');
+    case PortalError.switchOffFirst:
+      return t('errorSwitchOffFirst');
+    case PortalError.unpaidNeedsPrice:
+      return t('errorUnpaidNeedsPrice');
     case PortalError.rangeInvalid:
       return t('errorRangeInvalid');
     default:

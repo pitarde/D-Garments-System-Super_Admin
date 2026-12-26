@@ -1,4 +1,5 @@
 import { useLanguage } from '../i18n/index.jsx';
+import { peso } from '../lib/models.js';
 import { MANILA, manilaDate } from '../lib/oversight.js';
 
 /** Date and time texts in the portal language, always Manila time. */
@@ -65,5 +66,57 @@ export function PeriodSelect({ value, onChange }) {
           />
         ))}
     </div>
+  );
+}
+
+/**
+ * One day's output as the table the employees see in the app (Ken,
+ * 2026-12-26): navy heading, Operation (style under it) | Pieces | Rate |
+ * Amount, and the sky blue Total. Dina's changes stand under the line.
+ */
+export function DayTable({ day }) {
+  const { t } = useLanguage();
+  const whole = (n) => Number(n).toLocaleString('en-PH');
+  const pending = <span className="day-pending">{t('ratePending')}</span>;
+  return (
+    <table className="day-table">
+      <thead>
+        <tr>
+          <th scope="col">{t('colOperation')}</th>
+          <th scope="col">{t('colPieces')}</th>
+          <th scope="col">{t('colRate')}</th>
+          <th scope="col">{t('colAmount')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {day.lines.map((l) => (
+          <tr key={l.id} className={l.removed ? 'day-removed' : undefined}>
+            <td>
+              <b>{l.operation}</b>
+              <span className="day-style">{l.style}</span>
+              {l.removed && <span className="output-note">{t('lineRemoved')}</span>}
+              {l.addedInReview && <span className="output-note">{t('lineAdded')}</span>}
+              {l.originalPieces != null && (
+                <span className="output-note">{t('lineChangedPieces', { from: l.originalPieces, to: l.pieces })}</span>
+              )}
+              {l.originalLabel && (
+                <span className="output-note">{t('lineChangedFrom', { label: l.originalLabel })}</span>
+              )}
+            </td>
+            <td>{whole(l.pieces)}</td>
+            <td>{l.removed ? '—' : l.rate == null ? pending : peso(l.rate)}</td>
+            <td>{l.removed || l.rate == null ? '—' : peso(l.rate * l.pieces)}</td>
+          </tr>
+        ))}
+      </tbody>
+      <tfoot>
+        <tr>
+          <th scope="row">{t('totalLabel')}</th>
+          <td>{whole(day.pieces)}</td>
+          <td />
+          <td>{day.pending > 0 && day.amount === 0 ? pending : peso(day.amount)}</td>
+        </tr>
+      </tfoot>
+    </table>
   );
 }

@@ -17,6 +17,7 @@ The database for **both** the Android app and this portal. Only these SQL files 
 | `migrations/20261224000003_audit_fixes.sql` | Audit fixes, Ken 2026-12-24: unpaid work of deactivated people goes to Dina, two phones on one day, paid lines keep their price, details of deleted people leave the audit log, sign-up limit, smaller snapshots, indexes. |
 | `migrations/20261224000004_portal_sign_in.sql` | Portal sign-in, Ken 2026-12-24: 5 wrong tries, the token hook, and the code of the authenticator app for the Super Admin. |
 | `migrations/20261224000005_launch_rules_and_backup.sql` | For real use: Time in from 5:00 AM, no second Time in, `backup_data()` for the portal. |
+| `migrations/20261226000001_delete_catalog_and_unpaid_copies.sql` | Ken 2026-12-26: delete styles and operations (recorded output stays), and a nightly copy of the unpaid output per employee. |
 | `launch/wipe_test_data.sql` | LAUNCH DAY ONLY: deletes all accounts except the Super Admin and all their data. |
 | `backup/restore.mjs` | Turns a downloaded backup into SQL for an empty project. |
 | `functions/portal-login/index.ts` | Server function: the portal's password sign-in, counts wrong tries, locks for 15 minutes and emails Ken. Shares `_shared/mail.ts`. |

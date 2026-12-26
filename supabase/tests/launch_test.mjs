@@ -49,6 +49,7 @@ async function fill(db) {
 
 const db = await database();
 await fill(db);
+await db.exec(`insert into public.work_days (employee_id, work_date, status) values ('${id(3)}', public.manila_today(), 'recording'); select public.save_unpaid_copies();`);
 const count = async (d, t) => (await all(d, `select count(*)::int n from ${t}`))[0].n;
 
 // ---- Backup and restore ----
@@ -77,7 +78,7 @@ const before = await catalog();
 await db.exec(wipe);
 ok('Wipe: only the Super Admin is left', (await count(db, 'public.profiles')) === 1 && (await all(db, `select role from public.profiles`))[0].role === 'super_admin' && (await count(db, 'auth.users')) === 1);
 let left = 0;
-for (const t of ['work_days', 'output_lines', 'output_changes', 'payment_requests', 'registration_requests', 'report_archives', 'seen_marks', 'audit_logs', 'day_aliases']) left += await count(db, `public.${t}`);
+for (const t of ['work_days', 'output_lines', 'output_changes', 'payment_requests', 'registration_requests', 'report_archives', 'seen_marks', 'audit_logs', 'day_aliases', 'unpaid_copies']) left += await count(db, `public.${t}`);
 ok('...no work, payments, requests or log', left === 0, `${left}`);
 ok('...styles, operations and prices are the same', (await catalog()) === before);
 ok('...the rules still guard the prices', !!(await db.query(`update public.operation_rates set rate = 1`).then(() => null, (e) => e)));

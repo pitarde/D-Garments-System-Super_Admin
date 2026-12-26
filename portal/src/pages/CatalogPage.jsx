@@ -29,13 +29,15 @@ import { PageHead } from './Shell.jsx';
  *
  * Ken's rules: a new price starts today or later (earlier work keeps the
  * old price); the first price also covers work already recorded; All
- * Around gets every operation; styles and operations are switched off,
- * never deleted.
+ * Around gets every operation. Whatever can be added can be deleted (Ken,
+ * 2026-12-26): at once when nobody used it, else after switching it off;
+ * recorded output always keeps it.
  */
 export function CatalogPage({ version, onChanged }) {
   const { t } = useLanguage();
   const repo = useRepo();
   const { open } = useDialogs();
+  const remove = useDelete();
   const data = useLoad(() => repo.catalog(), version);
   const [styleId, setStyleId] = useState(null);
   const [query, setQuery] = useState('');
@@ -154,14 +156,17 @@ export function CatalogPage({ version, onChanged }) {
                         <Prices operations={s.operations} />
                       </td>
                       <td className="cell-end">
-                        <button
-                          type="button"
-                          className="btn btn-soft"
-                          aria-label={`${t('openStyle')}: ${s.name}`}
-                          onClick={() => setStyleId(s.id)}
-                        >
-                          {t('openStyle')}
-                        </button>
+                        <span className="row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-soft"
+                            aria-label={`${t('openStyle')}: ${s.name}`}
+                            onClick={() => setStyleId(s.id)}
+                          >
+                            {t('openStyle')}
+                          </button>
+                          <DeleteButton name={s.name} onClick={async () => (await remove('style', s)) && changed()} />
+                        </span>
                       </td>
                     </tr>
                   ))}
@@ -169,11 +174,14 @@ export function CatalogPage({ version, onChanged }) {
               </table>
               <div className="list-cards">
                 {more.items.map((s) => (
-                  <button type="button" className="person-card" key={s.id} onClick={() => setStyleId(s.id)}>
-                    <Item name={s.name} about={about(s)} off={!s.active} icon="checkroom_outlined" />
-                    <Prices operations={s.operations} />
-                    <Icon name="chevron_right" size={20} className="ov-go" />
-                  </button>
+                  <div className="card-with-bin" key={s.id}>
+                    <button type="button" className="person-card" onClick={() => setStyleId(s.id)}>
+                      <Item name={s.name} about={about(s)} off={!s.active} icon="checkroom_outlined" />
+                      <Prices operations={s.operations} />
+                      <Icon name="chevron_right" size={20} className="ov-go" />
+                    </button>
+                    <DeleteButton name={s.name} onClick={async () => (await remove('style', s)) && changed()} />
+                  </div>
                 ))}
               </div>
             </div>
@@ -278,6 +286,58 @@ function Prices({ operations }) {
   );
 }
 
+/**
+ * Deletes a style or an operation after a question. When employees already
+ * recorded with it and it is still on, it offers to switch it off instead.
+ * Returns true when something changed.
+ */
+function useDelete() {
+  const { t } = useLanguage();
+  const repo = useRepo();
+  const confirm = useConfirm();
+  const { showToast } = useDialogs();
+  return async (kind, item) => {
+    const isStyle = kind === 'style';
+    const used = isStyle ? item.operations.some((o) => o.lines > 0) : item.lines > 0;
+    const off = used && item.active;
+    const ok = await confirm({
+      title: t(off ? 'deleteUsedTitle' : 'deleteTitle', { name: item.name }),
+      body: off
+        ? t('deleteUsedBody')
+        : isStyle
+          ? t('deleteStyleBody', { count: item.operations.length })
+          : t('deleteOperationBody'),
+      confirmLabel: off ? t('switchOff') : t('deleteWord'),
+    });
+    if (!ok) return false;
+    try {
+      if (off) await (isStyle ? repo.setStyleActive : repo.setOperationActive)(item.id, false);
+      else await (isStyle ? repo.deleteStyle : repo.deleteOperation)(item.id);
+      showToast(off ? t('switchedOffNowDelete', { name: item.name }) : t('itemDeleted', { name: item.name }));
+      return off ? 'off' : 'deleted';
+    } catch (e) {
+      showToast(errorText(t, mapPortalError(e).error));
+      return false;
+    }
+  };
+}
+
+/** The bin at the end of a row. */
+function DeleteButton({ name, onClick }) {
+  const { t } = useLanguage();
+  return (
+    <button
+      type="button"
+      className="btn btn-outline-danger btn-bin"
+      aria-label={`${t('deleteWord')}: ${name}`}
+      title={t('deleteWord')}
+      onClick={onClick}
+    >
+      <Icon name="delete_outlined" size={20} />
+    </button>
+  );
+}
+
 /** Formats a "2026-12-21" date for the chosen language. */
 function useDate() {
   const { lang } = useLanguage();
@@ -313,6 +373,7 @@ function StyleView({ style, catalog, onBack, onChanged }) {
   const confirm = useConfirm();
   const { open, showToast } = useDialogs();
   const date = useDate();
+  const remove = useDelete();
   const [tab, setTab] = useState('all');
   const [query, setQuery] = useState('');
   const roleName = Object.fromEntries(catalog.jobRoles.map((r) => [r.id, r.name]));
@@ -359,6 +420,12 @@ function StyleView({ style, catalog, onBack, onChanged }) {
     }
   };
 
+  const removeStyle = async () => {
+    const done = await remove('style', style);
+    if (done === 'deleted') onBack();
+    if (done) onChanged();
+  };
+
   const roles = (op) =>
     op.jobRoleIds
       .map((id) => roleName[id])
@@ -390,6 +457,7 @@ function StyleView({ style, catalog, onBack, onChanged }) {
       <button type="button" className="btn btn-soft" onClick={() => setPrice(op)}>
         {t('setPrice')}
       </button>
+      <DeleteButton name={op.name} onClick={async () => (await remove('operation', op)) && onChanged()} />
     </span>
   );
 
@@ -408,6 +476,9 @@ function StyleView({ style, catalog, onBack, onChanged }) {
               onClick={switchStyle}
             >
               {style.active ? t('switchOff') : t('switchOn')}
+            </button>
+            <button type="button" className="btn btn-outline-danger" onClick={removeStyle}>
+              <Icon name="delete_outlined" size={18} /> {t('deleteWord')}
             </button>
             <button type="button" className="btn btn-outline" onClick={rename}>
               {t('renameStyle')}

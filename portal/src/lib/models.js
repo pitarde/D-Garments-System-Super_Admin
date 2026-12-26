@@ -27,6 +27,8 @@ export const PortalError = {
   priceInvalid: 'priceInvalid',
   priceDatePast: 'priceDatePast',
   priceLocked: 'priceLocked',
+  switchOffFirst: 'switchOffFirst',
+  unpaidNeedsPrice: 'unpaidNeedsPrice',
   // Module 4 – oversight
   rangeInvalid: 'rangeInvalid',
 };

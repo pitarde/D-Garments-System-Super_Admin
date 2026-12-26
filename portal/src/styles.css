@@ -2597,3 +2597,100 @@ textarea.input {
   color: var(--ink);
   font-weight: 700;
 }
+
+/* ------------------- one day's output, the table of the app (Ken, 2026-12-26) */
+.day-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.day-table th,
+.day-table td {
+  padding: 9px 6px;
+  text-align: left;
+  color: var(--navy);
+  font-weight: 700;
+}
+.day-table th:first-child,
+.day-table td:first-child {
+  padding-left: 12px;
+  width: 99%;
+  overflow-wrap: anywhere;
+}
+.day-table td:not(:first-child) {
+  white-space: nowrap;
+}
+.day-table thead th {
+  background: var(--navy);
+  color: #fff;
+  font-size: 15px;
+}
+.day-table tbody tr + tr td {
+  border-top: 1px solid var(--line);
+}
+.day-table tfoot th,
+.day-table tfoot td {
+  background: #e8f0fa;
+  border-top: 1px solid #cbdced;
+}
+.day-table td > span {
+  display: block;
+}
+.day-style {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.day-pending {
+  color: #8a4b00;
+}
+.day-removed td,
+.day-removed b {
+  color: var(--muted);
+}
+.day-removed b {
+  text-decoration: line-through;
+}
+@media (max-width: 480px) {
+  .day-table,
+  .day-table thead th {
+    font-size: 13px;
+  }
+  .day-table th,
+  .day-table td {
+    padding: 8px 4px;
+  }
+  .day-table th:first-child,
+  .day-table td:first-child {
+    padding-left: 8px;
+  }
+}
+.unpaid-day + .unpaid-day {
+  margin-top: 18px;
+}
+.unpaid-day .sub-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.btn-bin {
+  padding-inline: 10px;
+}
+/* The bin lies on the card, at the bottom right, beside the open button. */
+.card-with-bin {
+  position: relative;
+  display: grid;
+}
+.card-with-bin > .btn-bin {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  min-height: 40px;
+}
+.card-with-bin .last-used {
+  padding-right: 52px;
+}

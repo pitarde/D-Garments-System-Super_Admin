@@ -8,10 +8,13 @@ import { pathToFileURL } from 'node:url';
 // In this order every row finds what it points to.
 const TABLES = ['job_roles', 'garments', 'operations', 'job_role_operations', 'profiles', 'operation_rates',
   'registration_requests', 'payment_requests', 'work_days', 'output_lines', 'output_changes', 'day_aliases',
-  'report_archives', 'seen_marks', 'audit_logs'];
+  'report_archives', 'seen_marks', 'audit_logs', 'unpaid_copies'];
+// Added later: a backup from before that has no such list.
+const NEWER = ['unpaid_copies'];
 
 export function restoreSql(backup) {
-  if (backup?.app !== 'd-garments' || backup.version !== 1) throw new Error('This is not a backup of the portal.');
+  if (backup?.app !== 'd-garments' || backup.version !== 1 || !backup.tables) throw new Error('This is not a backup of the portal.');
+  for (const t of NEWER) backup.tables[t] ??= [];
   for (const t of TABLES) if (!Array.isArray(backup.tables?.[t])) throw new Error(`The backup has no "${t}".`);
   const text = (rows) => {
     const json = JSON.stringify(rows);

@@ -1,5 +1,5 @@
 import { PortalError, PortalException, Role, catalogFromJson } from '../lib/models.js';
-import { auditFromJson, warningsFromJson, workPayFromJson } from '../lib/oversight.js';
+import { auditFromJson, unpaidFromJson, warningsFromJson, workPayFromJson } from '../lib/oversight.js';
 import { analyticsFromJson, archivesFromJson, reportFromJson, stylesFromJson } from '../lib/insights.js';
 
 export const NOW = new Date(2026, 11, 20, 9);
@@ -145,6 +145,14 @@ export function createFakeRepo(overrides = {}) {
       repo.calls.push(['setStyleActive', id, active]);
       repo.styles.find((st) => st.id === id).active = active;
     },
+    deleteStyle: async (id) => {
+      repo.calls.push(['deleteStyle', id]);
+      repo.styles = repo.styles.filter((st) => st.id !== id);
+    },
+    deleteOperation: async (id) => {
+      repo.calls.push(['deleteOperation', id]);
+      for (const st of repo.styles) st.operations = st.operations.filter((o) => o.id !== id);
+    },
     saveOperation: async (id, styleId, name, jobRoleIds) => {
       const clean = name.trim().replace(/\s+/g, ' ');
       const st = id ? repo.styles.find((x) => x.operations.some((o) => o.id === id)) : repo.styles.find((x) => x.id === styleId);
@@ -231,6 +239,18 @@ export function createFakeRepo(overrides = {}) {
         warnings: { offline_days: 1, forgot_time_out: 1, waiting_long: 1, rate_pending: 1 },
       });
     },
+    // Unpaid output per employee and the nightly copies (Ken, 2026-12-26).
+    unpaid: async (id) => {
+      repo.calls.push(['unpaid', id]);
+      if (repo.broken) throw new PortalException(PortalError.generic);
+      return repo.unpaidOf(id);
+    },
+    unpaidOf: (id) =>
+      unpaidFromJson({
+        made_at: '2026-12-20T01:00:00Z', name: repo.wpEmployees.find((e) => e.id === id)?.name, method: 'gcash',
+        gcash_no: '09171234567', days: repo.wpDays.filter((d) => d.employee_id === id && d.status !== 'paid'),
+      }),
+    unpaidCopies: async (id) => [{ id: 'c1', savedAt: new Date('2026-12-19T16:10:00Z'), ...repo.unpaidOf(id) }],
     // Red counts (Ken's M4-10): per page, cleared by markSeen.
     badgeCounts: { overview: 0, requests: 2, accounts: 1, catalog: 4, workpay: 3, audit: 5 },
     badges: async () => ({ ...repo.badgeCounts }),

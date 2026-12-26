@@ -17,7 +17,8 @@ import {
 } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 import { PageHead } from './Shell.jsx';
-import { PeriodSelect, useFormats } from './oversightParts.jsx';
+import { DayTable, PeriodSelect, useFormats } from './oversightParts.jsx';
+import { UnpaidDialog } from './UnpaidDialog.jsx';
 
 const whole = (n) => Number(n).toLocaleString('en-PH');
 /** Never a peso amount for work without a price. */
@@ -380,6 +381,7 @@ function EmployeeView({ row, ctx, flag, head, onBack }) {
   const reqMore = useMore(requests, resetKey);
 
   const openDay = (d) => open((close) => <DayDialog day={d} name={e.name} onClose={close} />);
+  const openUnpaid = () => open((close) => <UnpaidDialog id={e.id} name={e.name} onClose={close} />);
   const openRequest = (r) =>
     open((close) => (
       <RequestDialog
@@ -421,7 +423,14 @@ function EmployeeView({ row, ctx, flag, head, onBack }) {
       </button>
       <PageHead
         title={e.name}
-        action={head.action}
+        action={
+          <div className="head-actions">
+            <button type="button" className="btn btn-outline" onClick={openUnpaid}>
+              <Icon name="download" size={18} /> {t('unpaidTitle')}
+            </button>
+            {head.action}
+          </div>
+        }
         subtitle={[
           e.workerType && t(e.workerType === 'outside' ? 'workerOutside' : 'workerInside'),
           e.jobRole,
@@ -637,34 +646,7 @@ function DayDialog({ day, name, onClose }) {
           {t('zeroReasonLabel')}: {day.zeroReason}
         </NoticeBox>
       )}
-      <ul className="output-list">
-        {day.lines.map((l) => (
-          <li key={l.id} className={l.removed ? 'output-removed' : undefined}>
-            <div>
-              <b>{l.operation}</b>
-              <span className="small muted">
-                {l.style} · {whole(l.pieces)}
-                {l.rate != null && ` × ${peso(l.rate)}`}
-              </span>
-              {l.removed && <span className="output-note">{t('lineRemoved')}</span>}
-              {l.addedInReview && <span className="output-note">{t('lineAdded')}</span>}
-              {l.originalPieces != null && (
-                <span className="output-note">{t('lineChangedPieces', { from: l.originalPieces, to: l.pieces })}</span>
-              )}
-              {l.originalLabel && (
-                <span className="output-note">{t('lineChangedFrom', { label: l.originalLabel })}</span>
-              )}
-            </div>
-            {l.removed ? (
-              '—'
-            ) : l.rate == null ? (
-              <StatusBadge kind="pending">{t('ratePending')}</StatusBadge>
-            ) : (
-              <b>{peso(l.rate * l.pieces)}</b>
-            )}
-          </li>
-        ))}
-      </ul>
+      {day.lines.length > 0 && <DayTable day={day} />}
     </Dialog>
   );
 }

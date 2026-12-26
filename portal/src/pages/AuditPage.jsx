@@ -165,7 +165,7 @@ export function AuditPage({ version }) {
                     >
                       <KindChip kind={x.kind} />
                       <span className="feed-text">
-                        <b>{x.subject || t('deletedPerson')}</b>
+                        <b>{subjectOf(t, x)}</b>
                         <span>{describe(x, roleNames).title}</span>
                       </span>
                       <span className="feed-who">
@@ -187,6 +187,9 @@ export function AuditPage({ version }) {
   );
 }
 
+/** Someone who was deleted has no name in the log any more. */
+const subjectOf = (t, x) => x.subject || t('deletedPerson');
+
 function KindChip({ kind }) {
   const { t } = useLanguage();
   return (
@@ -205,7 +208,7 @@ function AuditDialog({ item, text, actor, onClose }) {
     <div className="price-box audit-top">
       <KindChip kind={item.kind} />
       <span className="stack">
-        <b>{item.subject || t('deletedPerson')}</b>
+        <b>{subjectOf(t, item)}</b>
         <span>{text.title}</span>
         <span className="small">
           {actor} · {f.stamp(item.at)}
@@ -315,6 +318,7 @@ function useDescribe() {
         if (x.table === 'job_role_operations')
           title = x.action === 'delete' ? t('auditRoleOpRemoved') : t('auditRoleOpAdded');
         else if (x.action === 'insert') title = t(x.table === 'garments' ? 'auditStyleAdded' : x.table === 'operations' ? 'auditOperationAdded' : 'auditJobRoleAdded');
+        else if (n('deleted_at')) title = t('auditDeletedFromCatalog');
         else if ('is_active' in c) title = n('is_active') ? t('auditSwitchedOn') : t('auditSwitchedOff');
         else if ('name' in c) title = t('auditRenamed', { from: o('name'), to: n('name') });
         else title = changedText();

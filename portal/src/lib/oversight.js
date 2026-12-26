@@ -159,6 +159,22 @@ const hiddenFields = new Set([
   'default_pay_unit',
 ]);
 
+/** sa_unpaid() or one saved copy: what is not paid yet, day by day. */
+export function unpaidFromJson(j) {
+  const days = (j?.days ?? []).map(dayFromJson);
+  return {
+    madeAt: time(j?.made_at),
+    name: j?.name ?? '',
+    jobRole: j?.job_role ?? '',
+    method: j?.method ?? null,
+    gcashNo: j?.gcash_no ?? null,
+    days,
+    pieces: days.reduce((s, d) => s + d.pieces, 0),
+    amount: days.reduce((s, d) => s + d.amount, 0),
+    pending: days.reduce((s, d) => s + d.pending, 0),
+  };
+}
+
 export function auditFromJson(j) {
   return {
     from: String(j?.from ?? ''),

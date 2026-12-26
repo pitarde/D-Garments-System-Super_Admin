@@ -16,6 +16,7 @@ import {
   tidyName,
 } from '../lib/models.js';
 import { mapPortalError } from '../lib/repository.js';
+import { UnpaidDialog } from './UnpaidDialog.jsx';
 import {
   Dialog,
   ActionRow,
@@ -581,6 +582,16 @@ function AccountForm({ existing, onClose }) {
               <ActionRow icon="block" label={t('deactivate')} danger disabled={busy} onClick={() => setActive(false)} />
             ) : (
               <ActionRow icon="check" label={t('reactivate')} disabled={busy} onClick={() => setActive(true)} />
+            )}
+            {existing.role === Role.employee && (
+              <ActionRow
+                icon="download"
+                label={t('unpaidTitle')}
+                disabled={busy}
+                onClick={() =>
+                  open((close) => <UnpaidDialog id={existing.id} name={existing.fullName} onClose={close} />)
+                }
+              />
             )}
             <ActionRow icon="delete_outlined" label={t('deleteAccount')} danger disabled={busy} onClick={remove} />
           </section>

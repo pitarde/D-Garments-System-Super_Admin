@@ -8,7 +8,7 @@ import {
   createdFrom,
   catalogFromJson,
 } from './models.js';
-import { auditFromJson, warningsFromJson, workPayFromJson } from './oversight.js';
+import { auditFromJson, unpaidFromJson, warningsFromJson, workPayFromJson } from './oversight.js';
 import { analyticsFromJson, archivesFromJson, reportFromJson, stylesFromJson } from './insights.js';
 
 /** Tables whose changes the portal shows live (Ken, Module 4: real time). */
@@ -51,6 +51,8 @@ export function mapPortalError(e) {
   if (text.includes('PRICE_INVALID')) return new PortalException(PortalError.priceInvalid);
   if (text.includes('PRICE_DATE_PAST')) return new PortalException(PortalError.priceDatePast);
   if (text.includes('PRICE_LOCKED')) return new PortalException(PortalError.priceLocked);
+  if (text.includes('SWITCH_OFF_FIRST')) return new PortalException(PortalError.switchOffFirst);
+  if (text.includes('UNPAID_NEEDS_PRICE')) return new PortalException(PortalError.unpaidNeedsPrice);
   if (text.includes('NOT_SUPER_ADMIN')) return new PortalException(PortalError.notSuperAdmin);
   if (text.includes('RANGE_INVALID')) return new PortalException(PortalError.rangeInvalid);
   if (text.includes('ALREADY_REGISTERED')) return new PortalException(PortalError.alreadyRegistered);
@@ -294,6 +296,9 @@ export function createSupabaseRepository(db) {
     setOperationActive: (id, active) =>
       run(async () => check(await db.rpc('sa_set_operation_active', { p_id: id, p_active: active }))),
 
+    /** Only after switching off; recorded output keeps it (Ken, 2026-12-26). */
+    deleteStyle: (id) => run(async () => check(await db.rpc('sa_delete_style', { p_id: id }))),
+    deleteOperation: (id) => run(async () => check(await db.rpc('sa_delete_operation', { p_id: id }))),
 
     /** Returns the date the price really starts (a first price may start earlier). */
     setPrice: (operationId, rate, from) =>
@@ -309,6 +314,18 @@ export function createSupabaseRepository(db) {
     workPay: (from, to) =>
       run(async () =>
         workPayFromJson(check(await db.rpc('work_pay_snapshot', { p_from: from, p_to: to }))),
+      ),
+
+    /** One employee's output that is not paid yet, as it is now. */
+    unpaid: (id) => run(async () => unpaidFromJson(check(await db.rpc('sa_unpaid', { p_employee: id })))),
+    /** ...and the copies the system saved every night (30 days). */
+    unpaidCopies: (id) =>
+      run(async () =>
+        check(await db.rpc('sa_unpaid_copies', { p_employee: id })).map((c) => ({
+          id: c.id,
+          savedAt: new Date(c.saved_at),
+          ...unpaidFromJson(c.data),
+        })),
       ),
 
     auditFeed: (from, to) =>

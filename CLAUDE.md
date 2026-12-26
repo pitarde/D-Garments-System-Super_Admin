@@ -63,6 +63,11 @@ Every new or changed page, card or dialog of the portal must pass this check bef
 - Protection headers: `public/_headers`. A new outside address (font, API) must be added to its Content-Security-Policy.
 - Tests: `test/security.test.jsx` and the last part of `supabase/tests/rules_test.mjs`.
 
+## Deleting, day table and unpaid output (Ken, 2026-12-26)
+- **What can be added can be deleted** (`useDelete`, `DeleteButton` in `CatalogPage.jsx`): a style or operation nobody used goes at once; a used one must be switched off first. The database only marks it (`deleted_at`): recorded output, prices, payments and reports keep it, the name can be used again, and it never comes back. Refused while unpaid work has no price (`UNPAID_NEEDS_PRICE`).
+- **One day's output is always `DayTable`** (`oversightParts.jsx`), the same table as in the app: navy heading, Operation with the style under it, Pieces, Rate, Amount, sky blue Total.
+- **Unpaid output per employee** (`UnpaidDialog.jsx`, from the employee's account and from Work & pay): the records now, and the copies `save_unpaid_copies()` makes every night at 12:10 AM (kept 30 days), each as Excel. The copies are read apart from the records, so they still open when the records are damaged.
+
 ## Project rules
 - **First sign-in (Ken, 2026-12-24):** no generated passwords. A new account gets a secret random password on the server (never shown, stored or emailed; it blocks anyone who registered that Gmail earlier), the person signs in with Google and the app makes them set their own. "Forgot password" is the way back in. The "account ready" email is short, plain text, without a password or link, to stay out of Spam: keep it so.
 - **SECURITY – account data separation (Ken, M4-09, 2026-12-21, "save this always"):** one person's data must never show to another account on the same phone or browser (in the app: providers watch `signedInUserIdProvider`). The portal has one Super Admin today; if more portal users come, apply the same rule.

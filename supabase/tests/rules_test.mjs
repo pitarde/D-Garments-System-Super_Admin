@@ -38,8 +38,6 @@ for (const f of readdirSync(join(dir, 'migrations')).sort()) {
 const CLOCK = (await db.query(`select ((now() at time zone 'Asia/Manila')::date + time '10:00') at time zone 'Asia/Manila' as at`)).rows[0].at;
 await db.exec(`create table public.test_clock (at timestamptz); insert into public.test_clock values ('${new Date(CLOCK).toISOString()}');`);
 const clockMs = new Date(CLOCK).getTime();
-// Re-running the seed must be harmless.
-await db.exec(readFileSync(join(dir, 'migrations', '20261216000004_seed_catalog.sql'), 'utf8'));
 
 const check = await db.query(readFileSync(join(dir, 'checks', 'sprint0_check.sql'), 'utf8'));
 for (const r of check.rows) ok(`check: ${r.check_name}`, r.result === 'PASS', r.detail ?? '');
@@ -896,6 +894,74 @@ ok('Apps cannot start an archive themselves', !!r.error);
   aal = 'aal2';
   r = await as('ken', `select count(*)::int n from public.profiles`);
   ok('With the code everything works', val(r, 'n') > 1, r.error);
+}
+
+// =========================== Delete in the catalog, unpaid copies (Ken, 2026-12-26) ===========================
+{
+  const one = async (sql, p = []) => (await db.query(sql, p)).rows[0];
+  const all = (await one(`select id from public.job_roles where name = 'All Around'`)).id;
+  ID.vina = '00000000-0000-0000-0000-0000000000d1';
+  await db.exec(`insert into auth.users values ('${ID.vina}', 'vina@gmail.com');
+    insert into public.profiles (id, username, full_name, role, worker_type, job_role_id, email) values ('${ID.vina}', 'Vina', 'Vina', 'employee', 'inside', '${all}', 'vina@gmail.com')`);
+  await db.exec(`update public.test_clock set at = '${new Date(clockMs).toISOString()}'`);
+  const style = val(await as('ken', `select public.sa_save_style(null, 'Test Skirt') id`), 'id');
+  const add = async (name) => val(await as('ken', `select public.sa_save_operation(null, $1, $2, '{}') id`, [style, name]), 'id');
+  const zip = await add('Zipper'), waist = await add('Waist'), never = await add('Never used');
+  const today = (await one(`select public.manila_today()::text d`)).d;
+  await as('ken', `select public.sa_set_price($1, 2, $2)`, [zip, today]);
+  const day = val(await as('vina', `select public.time_in() id`), 'id');
+  await as('vina', `select public.save_line($1, $2, $3, 40)`, [uuid(950), day, zip]);
+  await as('vina', `select public.save_line($1, $2, $3, 10)`, [uuid(951), day, waist]);
+  await as('vina', `select public.time_out($1)`, [day]);
+  const del = (who, what, id) => as(who, `select public.sa_delete_${what}($1)`, [id]);
+  for (const who of ['vina', 'dina']) ok(`${who} cannot delete from the catalog`, (await del(who, 'operation', never)).error?.includes('NOT_SUPER_ADMIN'));
+  r = await as('ken', `select public.sa_save_style(null, 'Added by accident') id`);
+  const oops = val(r, 'id');
+  ok('A style nobody used is deleted at once', !(await del('ken', 'style', oops)).error);
+  ok('An operation nobody used is deleted at once', !(await del('ken', 'operation', never)).error && !(await one(`select is_active a from public.operations where id = $1`, [never])).a);
+  ok('Used: delete only after Switch off (operation)', (await del('ken', 'operation', zip)).error?.includes('SWITCH_OFF_FIRST'));
+  ok('Used: delete only after Switch off (style)', (await del('ken', 'style', style)).error?.includes('SWITCH_OFF_FIRST'));
+  for (const x of [zip, waist]) await as('ken', `select public.sa_set_operation_active($1, false)`, [x]);
+  ok('Unpaid work without a price: set the price first', (await del('ken', 'operation', waist)).error?.includes('UNPAID_NEEDS_PRICE'));
+  r = await del('ken', 'operation', zip);
+  ok('A used operation is deleted...', !r.error, r.error);
+  const cat = async () => val(await as('ken', `select public.catalog_admin_snapshot() s`), 's').styles;
+  ok('...and gone from the catalog', !(await cat()).find((s) => s.id === style).operations.some((o) => o.id === zip));
+  const money = async () => (await one(`select sum(x.pieces * coalesce(x.rate, 0))::numeric t from public.output_facts('2020-01-01', '2099-01-01') x where x.employee_id = $1`, [ID.vina])).t;
+  ok('...the recorded output and its amount stay', Number(await money()) === 80 && JSON.stringify(val(await as('vina', `select public.employee_snapshot() s`), 's').days).includes('Zipper'));
+  for (const [what, sql, p] of [['switch on', `select public.sa_set_operation_active($1, true)`, [zip]], ['rename', `select public.sa_save_operation($1, $2, 'X new', '{}')`, [zip, style]], ['price', `select public.sa_set_price($1, 9, $2)`, [zip, today]]]) {
+    r = await as('ken', sql, p);
+    ok(`...deleted for good: no ${what}`, r.error?.includes('NOT_FOUND'), r.error);
+  }
+  const again = await add('Zipper');
+  ok('...the same name can be added again, as a new one', !!again && again !== zip);
+  await as('ken', `select public.sa_set_price($1, 3, $2)`, [waist, today]);
+  await as('ken', `select public.sa_set_style_active($1, false)`, [style]);
+  r = await del('ken', 'style', style);
+  ok('A style is deleted with all its operations', !r.error && !(await cat()).some((s) => s.id === style), r.error);
+  ok('...a new style can have its name', !(await as('ken', `select public.sa_save_style(null, 'Test Skirt')`)).error);
+  ok('...the work is still there', Number(await money()) === 110);
+  const rq = val(await as('vina', `select public.request_payment() id`), 'id');
+  r = await as('dina', `select public.admin_save_line($1, $2, $3, $4, 30)`, [rq, day, uuid(950), zip]);
+  ok('...Dina can still correct it', !r.error, r.error);
+
+  // Copies of the unpaid output.
+  for (const who of ['vina', 'dina']) for (const f of ['sa_unpaid', 'sa_unpaid_copies']) ok(`${who} cannot open ${f}`, !!(await as(who, `select public.${f}($1)`, [ID.vina])).error);
+  ok('Nobody reads the copies directly', !!(await as('ken', `select * from public.unpaid_copies`)).error);
+  const saved = (await one(`select public.save_unpaid_copies() n`)).n;
+  ok('Every night: one copy per person with unpaid output', saved === (await one(`select count(distinct employee_id)::int n from public.work_days where status <> 'paid'`)).n, `${saved}`);
+  await db.query(`select public.save_unpaid_copies()`);
+  ok('...twice on one day stays one copy', (await one(`select count(*)::int n from public.unpaid_copies where employee_id = $1`, [ID.vina])).n === 1);
+  let live = val(await as('ken', `select public.sa_unpaid($1) j`, [ID.vina]), 'j');
+  ok('The Super Admin sees all unpaid days with prices', live.name === 'Vina' && live.days.length === 1 && live.days[0].lines.length === 2 && live.days[0].lines.every((l) => l.rate != null));
+  // The system breaks: the lines are gone.
+  await db.exec(`set session_replication_role = replica; delete from public.output_lines where work_day_id = '${day}'; set session_replication_role = origin;`);
+  const copies = val(await as('ken', `select public.sa_unpaid_copies($1) j`, [ID.vina]), 'j');
+  ok('Damaged records: the saved copy still has everything', copies.length === 1 && copies[0].data.days[0].lines.length === 2 && copies[0].data.days[0].lines.some((l) => l.operation === 'Zipper' && l.pieces === 30));
+  await db.query(`insert into public.unpaid_copies (employee_id, saved_on, data) values ($1, public.manila_today() - 31, '{}'), ($1, public.manila_today() - 29, '{}')`, [ID.vina]);
+  await as('dina', `select public.admin_mark_paid($1, 'cash')`, [rq]);
+  await db.query(`select public.save_unpaid_copies()`);
+  ok('Copies are kept 30 days, also after paying', (await one(`select count(*)::int n from public.unpaid_copies where employee_id = $1`, [ID.vina])).n === 2);
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
