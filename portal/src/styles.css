@@ -2193,6 +2193,15 @@ textarea.input {
 .op-item .row-actions .btn {
   flex: 1;
 }
+/* On a phone the image button gets its own line. */
+@container (max-width: 599px) {
+  .op-item .row-actions {
+    flex-wrap: wrap;
+  }
+  .op-item .row-actions .btn-image {
+    flex: 1 0 100%;
+  }
+}
 .op-item .person-text > span:last-child {
   overflow-wrap: anywhere;
 }
@@ -2756,12 +2765,54 @@ textarea.input {
   position: relative;
   display: grid;
 }
-.card-with-bin > .btn-bin {
+.card-with-bin > .card-tools {
   position: absolute;
   right: 10px;
   bottom: 10px;
-  min-height: 40px;
+  display: flex;
+  gap: 8px;
 }
-.card-with-bin .last-used {
-  padding-right: 52px;
+.card-tools .btn {
+  min-height: 44px;
+}
+.card-with-bin .person-card {
+  padding-bottom: 66px;
+}
+.btn-image {
+  white-space: nowrap;
+}
+.btn-image.has-image {
+  color: #0f5f5c;
+  border-color: #9fd0cb;
+  background: #f1faf9;
+}
+/* The image of a style or operation */
+.image-frame {
+  display: grid;
+  place-items: center;
+  min-height: 260px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f5f7fb;
+}
+.image-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: min(52vh, 420px);
+  object-fit: contain;
+}
+.image-loading {
+  width: 100%;
+}
+.image-none {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--muted);
+  text-align: center;
+}
+.image-hint {
+  margin: 10px 0 0;
 }

@@ -17,6 +17,7 @@ import {
   useMore,
 } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
+import { ImageButton, ImageDialog } from './ImageDialog.jsx';
 import { PageHead } from './Shell.jsx';
 
 /**
@@ -31,7 +32,8 @@ import { PageHead } from './Shell.jsx';
  * old price); the first price also covers work already recorded; All
  * Around gets every operation. Whatever can be added can be deleted (Ken,
  * 2026-12-26): at once when nobody used it, else after switching it off;
- * recorded output always keeps it.
+ * recorded output always keeps it. Each one can have an image (optional),
+ * which employees open in the app.
  */
 export function CatalogPage({ version, onChanged }) {
   const { t } = useLanguage();
@@ -79,6 +81,18 @@ export function CatalogPage({ version, onChanged }) {
   const addStyle = () =>
     open((close) => (
       <StyleForm
+        onClose={(saved) => {
+          close();
+          if (saved) changed();
+        }}
+      />
+    ));
+
+  const editImage = (s) =>
+    open((close) => (
+      <ImageDialog
+        kind="style"
+        item={s}
         onClose={(saved) => {
           close();
           if (saved) changed();
@@ -157,6 +171,7 @@ export function CatalogPage({ version, onChanged }) {
                       </td>
                       <td className="cell-end">
                         <span className="row-actions">
+                          <ImageButton item={s} onClick={() => editImage(s)} />
                           <button
                             type="button"
                             className="btn btn-soft"
@@ -180,7 +195,10 @@ export function CatalogPage({ version, onChanged }) {
                       <Prices operations={s.operations} />
                       <Icon name="chevron_right" size={20} className="ov-go" />
                     </button>
-                    <DeleteButton name={s.name} onClick={async () => (await remove('style', s)) && changed()} />
+                    <span className="card-tools">
+                      <ImageButton item={s} onClick={() => editImage(s)} />
+                      <DeleteButton name={s.name} onClick={async () => (await remove('style', s)) && changed()} />
+                    </span>
                   </div>
                 ))}
               </div>
@@ -312,7 +330,10 @@ function useDelete() {
     if (!ok) return false;
     try {
       if (off) await (isStyle ? repo.setStyleActive : repo.setOperationActive)(item.id, false);
-      else await (isStyle ? repo.deleteStyle : repo.deleteOperation)(item.id);
+      else {
+        await (isStyle ? repo.deleteStyle : repo.deleteOperation)(item.id);
+        repo.removeImages([item, ...(isStyle ? item.operations : [])].map((x) => x.image).filter(Boolean));
+      }
       showToast(off ? t('switchedOffNowDelete', { name: item.name }) : t('itemDeleted', { name: item.name }));
       return off ? 'off' : 'deleted';
     } catch (e) {
@@ -400,6 +421,7 @@ function StyleView({ style, catalog, onBack, onChanged }) {
     dialog((done) => <OperationForm style={style} jobRoles={catalog.jobRoles} today={catalog.today} onClose={done} />);
   const editOperation = (op) =>
     dialog((done) => <OperationForm style={style} existing={op} jobRoles={catalog.jobRoles} onClose={done} />);
+  const editImage = (op) => dialog((done) => <ImageDialog kind="operation" item={op} onClose={done} />);
   const setPrice = (op) => dialog((done) => <PriceDialog operation={op} today={catalog.today} onClose={done} />);
 
   const switchStyle = async () => {
@@ -451,6 +473,7 @@ function StyleView({ style, catalog, onBack, onChanged }) {
   );
   const actions = (op) => (
     <span className="row-actions">
+      <ImageButton item={op} onClick={() => editImage(op)} />
       <button type="button" className="btn btn-outline" onClick={() => editOperation(op)}>
         {t('edit')}
       </button>

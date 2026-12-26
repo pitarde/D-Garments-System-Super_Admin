@@ -248,6 +248,7 @@ function useDescribe() {
       if (field === 'rate' || field === 'paid_amount' || field === 'previous_amount') return peso(v);
       if (field === 'effective_from' || field === 'work_date') return f.day(String(v));
       if (field === 'paid_at' || field === 'requested_at') return f.stamp(new Date(v));
+      if (field === 'image_path') return t('imageWord');
       if (typeof v === 'boolean') return v ? t('yes') : t('no');
       if (field === 'role') return t(v === 'admin' ? 'roleAdmin' : v === 'super_admin' ? 'roleSuperAdmin' : 'roleEmployee');
       if (field === 'worker_type') return v === 'outside' ? t('workerOutside') : t('workerInside');
@@ -320,6 +321,7 @@ function useDescribe() {
         else if (x.action === 'insert') title = t(x.table === 'garments' ? 'auditStyleAdded' : x.table === 'operations' ? 'auditOperationAdded' : 'auditJobRoleAdded');
         else if (n('deleted_at')) title = t('auditDeletedFromCatalog');
         else if ('is_active' in c) title = n('is_active') ? t('auditSwitchedOn') : t('auditSwitchedOff');
+        else if ('image_path' in c) title = t(n('image_path') ? 'auditImageSaved' : 'auditImageRemoved');
         else if ('name' in c) title = t('auditRenamed', { from: o('name'), to: n('name') });
         else title = changedText();
       }

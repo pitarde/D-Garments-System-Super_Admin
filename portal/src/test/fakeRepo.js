@@ -121,9 +121,9 @@ export function createFakeRepo(overrides = {}) {
         today: t,
         job_roles: repo.roles.map((r) => ({ id: r.id, name: r.name, gets_all: r.getsAll })),
         styles: repo.styles.map((st) => ({
-          id: st.id, name: st.name, active: st.active,
+          id: st.id, name: st.name, active: st.active, image: st.image,
           operations: [...st.operations].sort((a, b) => a.sequence - b.sequence).map((o) => ({
-            id: o.id, name: o.name, sequence: o.sequence, active: o.active, job_role_ids: o.jobRoleIds,
+            id: o.id, name: o.name, sequence: o.sequence, active: o.active, image: o.image, job_role_ids: o.jobRoleIds,
             lines: o.lines, rate: rateOn(o),
             rates: [...o.rates].sort((a, b) => (a.from < b.from ? 1 : -1))
               .map((r) => ({ id: r.id, rate: r.rate, from: r.from, set_at: null, set_by: r.setBy })),
@@ -145,6 +145,21 @@ export function createFakeRepo(overrides = {}) {
       repo.calls.push(['setStyleActive', id, active]);
       repo.styles.find((st) => st.id === id).active = active;
     },
+    /** Images: path -> Blob. */
+    files: {},
+    image: async (path) => {
+      if (!repo.files[path]) throw new PortalException(PortalError.noInternet);
+      return repo.files[path];
+    },
+    setImage: async (kind, id, blob) => {
+      repo.calls.push(['setImage', kind, id, blob]);
+      const item = kind === 'style'
+        ? repo.styles.find((st) => st.id === id)
+        : repo.styles.flatMap((st) => st.operations).find((o) => o.id === id);
+      item.image = blob ? `${id}/${repo.nextId++}.jpg` : null;
+      if (blob) repo.files[item.image] = blob;
+    },
+    removeImages: async (paths) => repo.calls.push(['removeImages', paths]),
     deleteStyle: async (id) => {
       repo.calls.push(['deleteStyle', id]);
       repo.styles = repo.styles.filter((st) => st.id !== id);

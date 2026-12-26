@@ -94,6 +94,8 @@ export function errorText(t, problem) {
       return t('errorUnpaidNeedsPrice');
     case PortalError.someoneRecording:
       return t('errorSomeoneRecording');
+    case PortalError.imageUnreadable:
+      return t('errorImageUnreadable');
     case PortalError.rangeInvalid:
       return t('errorRangeInvalid');
     default:

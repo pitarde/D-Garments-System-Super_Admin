@@ -31,6 +31,7 @@ export const PortalError = {
   switchOffFirst: 'switchOffFirst',
   unpaidNeedsPrice: 'unpaidNeedsPrice',
   someoneRecording: 'someoneRecording',
+  imageUnreadable: 'imageUnreadable',
   // Module 4 – oversight
   rangeInvalid: 'rangeInvalid',
 };
@@ -200,6 +201,7 @@ export function catalogFromJson(j) {
     id: s.id,
     name: s.name,
     active: s.active !== false,
+    image: s.image ?? null,
     operations: sortAZ(s.operations ?? []).map((o) => {
       const rates = (o.rates ?? []).map((r) => ({
         id: r.id,
@@ -215,6 +217,7 @@ export function catalogFromJson(j) {
         name: o.name,
         sequence: o.sequence,
         active: o.active !== false,
+        image: o.image ?? null,
         jobRoleIds: o.job_role_ids ?? [],
         rate: o.rate == null ? null : Number(o.rate),
         lines: Number(o.lines ?? 0),

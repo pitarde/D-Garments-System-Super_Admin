@@ -68,6 +68,8 @@ function check({ data, error }) {
   return data;
 }
 
+const IMAGES = 'catalog-images';
+
 const functionErrors = {
   ALREADY_REGISTERED: PortalError.alreadyRegistered,
   DUPLICATE: PortalError.duplicate,
@@ -299,6 +301,31 @@ export function createSupabaseRepository(db) {
     /** Only after switching off; recorded output keeps it (Ken, 2026-12-26). */
     deleteStyle: (id) => run(async () => check(await db.rpc('sa_delete_style', { p_id: id }))),
     deleteOperation: (id) => run(async () => check(await db.rpc('sa_delete_operation', { p_id: id }))),
+
+    // Images of styles and operations: private files, read with the sign-in.
+    image: (path) => run(async () => check(await db.storage.from(IMAGES).download(path))),
+
+    /** Saves the image (a JPEG Blob), or removes it (null); the old file goes. */
+    setImage: (kind, id, blob) =>
+      run(async () => {
+        const files = db.storage.from(IMAGES);
+        const path = blob ? `${id}/${crypto.randomUUID()}.jpg` : null;
+        if (path) check(await files.upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' }));
+        let old;
+        try {
+          old = check(await db.rpc('sa_set_image', { p_kind: kind, p_id: id, p_path: path }));
+        } catch (e) {
+          if (path) await files.remove([path]).catch(() => {});
+          throw e;
+        }
+        // The change is saved; a file that stays behind harms nobody.
+        if (old) await files.remove([old]).catch(() => {});
+      }),
+
+    /** After a style or operation was deleted. Never an error for Ken. */
+    removeImages: async (paths) => {
+      if (paths.length) await db.storage.from(IMAGES).remove(paths).catch(() => {});
+    },
 
     /** Returns the date the price really starts (a first price may start earlier). */
     setPrice: (operationId, rate, from) =>

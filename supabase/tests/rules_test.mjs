@@ -24,6 +24,13 @@ await db.exec(`
   grant execute on function auth.jwt() to anon, authenticated;
   grant usage on schema auth, public to anon, authenticated;
   grant execute on function auth.uid() to anon, authenticated;
+  -- Storage, as far as the rules need it.
+  create schema storage;
+  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+  create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text);
+  alter table storage.objects enable row level security;
+  grant usage on schema storage to anon, authenticated;
+  grant select, insert, update, delete on storage.objects to anon, authenticated;
   -- Like this Supabase project: NO automatic table access for the API roles.
   -- The migrations must grant it themselves (migration 20261217000002).
 `);
@@ -1212,6 +1219,62 @@ ok('Apps cannot start an archive themselves', !!r.error);
   await off(lining, true);
   ok('Switched on again: nothing is remembered', (await one(`select count(*)::int n from public.operations where garment_id = $1 and is_active and off_at is not null`, [style])).n === 0);
   ok('The audit trail has no technical fields', !/"(off_at|auth_id)"/.test(JSON.stringify(val(await as('ken', `select public.audit_feed(null, null) f`), 'f'))));
+}
+
+// ---------- Images of styles and operations (Ken, 2026-12-26) ----------
+{
+  const one = async (sql, p = []) => (await db.query(sql, p)).rows[0];
+  await db.query(`update public.profiles set is_active = true where id = any($1)`, [[ID.dina, ID.olga]]);
+  await db.exec(`update public.work_days set status = 'recorded', time_out = time_in, zero_reason = 'Test' where status = 'recording'`);
+  const style = val(await as('ken', `select public.sa_save_style(null, 'Test Shorts') id`), 'id');
+  const op = val(await as('ken', `select public.sa_save_operation(null, $1, 'Side seam', '{}') id`, [style]), 'id');
+  const path = (id, n) => `${id}/${uuid(n)}.jpg`;
+  const set = (who, kind, id, p) => as(who, `select public.sa_set_image($1, $2, $3) old`, [kind, id, p]);
+  const file = (who, name, bucket = 'catalog-images') => as(who, `insert into storage.objects (bucket_id, name) values ($1, $2)`, [bucket, name]);
+  const sees = async (who) => { const x = await as(who, `select count(*)::int n from storage.objects`); return x.error ? 0 : x.rows[0].n; };
+
+  const b = await one(`select * from storage.buckets where id = 'catalog-images'`);
+  ok('The images are private, small JPEG files', b.public === false && Number(b.file_size_limit) === 1048576 && b.allowed_mime_types.join() === 'image/jpeg');
+  for (const who of ['olga', 'dina', null]) {
+    ok(`${who ?? 'Signed out'} cannot add a file`, !!(await file(who, path(op, 1))).error);
+    ok(`${who ?? 'Signed out'} cannot set an image`, !!(await set(who, 'operation', op, path(op, 1))).error);
+  }
+  ok('The Super Admin adds a file', !(await file('ken', path(op, 1))).error);
+  ok('...only in this place', !!(await file('ken', path(op, 1), 'other')).error);
+  aal = 'aal1';
+  ok('...not without the code of the authenticator', !!(await file('ken', path(op, 2))).error && !!(await set('ken', 'operation', op, path(op, 2))).error);
+  aal = 'aal2';
+  ok('Employees and the Admin see it, signed out nobody does', (await sees('olga')) === 1 && (await sees('dina')) === 1 && (await sees(null)) === 0);
+  await db.query(`update public.profiles set is_active = false where id = $1`, [ID.olga]);
+  ok('...a deactivated account does not', (await sees('olga')) === 0);
+  await db.query(`update public.profiles set is_active = true where id = $1`, [ID.olga]);
+  for (const who of ['olga', 'dina']) await as(who, `delete from storage.objects`);
+  ok('...and cannot delete it', (await sees('ken')) === 1);
+
+  r = await set('ken', 'operation', op, path(op, 1));
+  ok('First image: nothing to clean up', !r.error && val(r, 'old') === null, r.error);
+  r = await set('ken', 'operation', op, path(op, 2));
+  ok('Another image: the old file is told', val(r, 'old') === path(op, 1), r.error);
+  await set('ken', 'style', style, path(style, 3));
+  for (const bad of [path(style, 1), 'x.jpg', `${op}/../${uuid(1)}.jpg`, `${op}/${uuid(1)}.png`])
+    ok(`A wrong path is refused (${bad.slice(-12)})`, (await set('ken', 'operation', op, bad)).error?.includes('IMAGE_INVALID'));
+  ok('An unknown kind is refused', (await set('ken', 'person', op, null)).error?.includes('IMAGE_INVALID'));
+
+  const row = val(await as('olga', `select public.employee_snapshot() s`), 's').catalog.find((x) => x.operation_id === op);
+  ok("The employee's list has both images", row.image === path(op, 2) && row.style_image === path(style, 3), JSON.stringify(row));
+  const admin = () => as('ken', `select public.catalog_admin_snapshot() s`).then((x) => val(x, 's').styles.find((x) => x.id === style));
+  let st = await admin();
+  ok('The portal too', st.image === path(style, 3) && st.operations[0].image === path(op, 2));
+  ok('...without an image it is empty', val(await as('olga', `select public.employee_snapshot() s`), 's').catalog.some((x) => x.image === null));
+  r = await set('ken', 'operation', op, null);
+  ok('Remove', val(r, 'old') === path(op, 2) && (await admin()).operations[0].image === null, r.error);
+  ok('An image is no news for the counts', (await one(`select public.audit_meaningful('{"image_path": null, "name": "a"}', '{"image_path": "x", "name": "a"}') m`)).m === false);
+  ok('...but it is in the audit trail', JSON.stringify(val(await as('ken', `select public.audit_feed(null, null) f`), 'f')).includes('image_path'));
+  await as('ken', `select public.sa_set_style_active($1, false)`, [style]);
+  ok('It can also be set while switched off', !(await set('ken', 'operation', op, path(op, 4))).error);
+  await as('ken', `select public.sa_delete_style($1)`, [style]);
+  ok('Deleted: no image any more', (await one(`select g.image_path a, o.image_path b from public.garments g join public.operations o on o.garment_id = g.id where g.id = $1`, [style])).a === null && (await one(`select image_path b from public.operations where id = $1`, [op])).b === null);
+  ok('...and none can be set', !!(await set('ken', 'operation', op, path(op, 5))).error);
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
