@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { errorText, useLanguage } from '../i18n/index.jsx';
 import { useClock, useLoad, useRepo } from '../lib/context.jsx';
-import { peso } from '../lib/models.js';
+import { nameDeleted, peso } from '../lib/models.js';
 import { chartBars, changeDrivers, changePct } from '../lib/insights.js';
 import { manilaDate, periodRange } from '../lib/oversight.js';
 import { useSeen } from '../lib/useSeen.js';
@@ -31,7 +31,7 @@ export function AnalyticsPage({ version, onOpen }) {
   const [period, setPeriod] = useState({ period: 'thisWeek', from: today, to: today });
   const [from, to] = period.period === 'custom' ? [period.from, period.to] : periodRange(period.period, today);
   const load = useLoad(() => repo.analytics(from, to), `${version}|${from}|${to}`);
-  const a = load.data;
+  const a = nameDeleted(load.data, t);
   const compared = a && (a.previous.pieces > 0 || a.previous.amount > 0);
 
   const versus = (now, before) => {

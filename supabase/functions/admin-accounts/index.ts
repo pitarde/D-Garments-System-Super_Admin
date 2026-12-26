@@ -6,7 +6,7 @@
 //                      request (full_name = the name approved in the Review window)
 //   create_account   { full_name, email, mobile_no?, address?, role, worker_type?, job_role_id?,
 //                      payment_pref?, gcash_no? }   -> creates an Employee or Admin account
-//   delete_account   { profile_id }      -> deletes an account WITHOUT history
+// Deleting an account is the database function sa_delete_account (all or nothing).
 // New accounts have no password that anyone knows (Ken, 2026-12-24): the person
 // signs in with Google and the app then makes them set their own password
 // (must_change_password). Later, "Forgot password" emails them a code. The
@@ -60,8 +60,6 @@ Deno.serve(async (req) => {
         ));
       case "create_account":
         return json(200, await createAccount(asCaller, admin, body));
-      case "delete_account":
-        return json(200, await deleteAccount(asCaller, admin, String(body.profile_id ?? "")));
       default:
         throw new Fail(400, "UNKNOWN_ACTION", "Unknown action.");
     }
@@ -199,30 +197,6 @@ async function createAccount(asCaller: SupabaseClient, admin: SupabaseClient, bo
   const profileId = await registerPerson(asCaller, admin, person);
   const emailSent = await sendReadyEmail(person.email, person.full_name);
   return { ok: true, profile_id: profileId, email_sent: emailSent };
-}
-
-async function deleteAccount(asCaller: SupabaseClient, admin: SupabaseClient, profileId: string) {
-  const { data: me } = await asCaller.auth.getUser();
-  if (me?.user?.id === profileId) throw new Fail(400, "CANNOT_DELETE_SELF", "You cannot delete your own account.");
-  const { data: p } = await asCaller.from("profiles").select("id, role").eq("id", profileId).maybeSingle();
-  if (!p) throw new Fail(404, "ACCOUNT_NOT_FOUND", "This account no longer exists.");
-  if (p.role === "super_admin") throw new Fail(400, "CANNOT_DELETE_SUPER_ADMIN", "The Super Admin account cannot be deleted.");
-
-  const { data: hasHistory, error } = await asCaller.rpc("account_has_history", { p_profile_id: profileId });
-  if (error) throw new Fail(500, "CHECK_FAILED", error.message);
-  if (hasHistory) {
-    throw new Fail(409, "HAS_HISTORY",
-      "This account has output or payment history, so it cannot be deleted. Deactivate it instead.");
-  }
-  await admin.from("registration_requests").update({ profile_id: null }).eq("profile_id", profileId);
-  const { error: delP } = await admin.from("profiles").delete().eq("id", profileId);
-  if (delP) {
-    throw new Fail(409, "HAS_HISTORY",
-      "This account is still linked to other records, so it cannot be deleted. Deactivate it instead.");
-  }
-  const { error: delU } = await admin.auth.admin.deleteUser(profileId);
-  if (delU) console.error("sign-in account not deleted", delU.message);
-  return { ok: true };
 }
 
 // Short, plain and without a password or link: what Gmail expects from a

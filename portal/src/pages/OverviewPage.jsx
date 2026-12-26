@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { errorText, useLanguage } from '../i18n/index.jsx';
 import { useClock, useLoad, useRepo } from '../lib/context.jsx';
-import { Role, initials, isFlagged, peso } from '../lib/models.js';
+import { Role, initials, isFlagged, nameDeleted, peso } from '../lib/models.js';
 import { changePct } from '../lib/insights.js';
 import { useSeen } from '../lib/useSeen.js';
 import { manilaDate, periodRange } from '../lib/oversight.js';
@@ -32,7 +32,8 @@ export function OverviewPage({ me, version, onOpen }) {
   const requests = useLoad(() => repo.requests(), version);
   const accounts = useLoad(() => repo.accounts(), version);
   const warnings = useLoad(() => repo.overviewWarnings(), version);
-  const analytics = useLoad(() => repo.analytics(from, to), `${version}|${from}`);
+  const loaded = useLoad(() => repo.analytics(from, to), `${version}|${from}`);
+  const analytics = { ...loaded, data: nameDeleted(loaded.data, t) };
   const loads = [requests, accounts, warnings, analytics];
   const failed = loads.find((x) => x.error);
   const waiting = requests.data?.filter((r) => !r.declined).length;

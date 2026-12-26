@@ -44,7 +44,8 @@ export function mapPortalError(e) {
     return new PortalException(PortalError.wrongLogin);
   }
   if (text.includes('REQUEST_WAITING')) return new PortalException(PortalError.requestWaiting);
-  if (text.includes('HAS_HISTORY')) return new PortalException(PortalError.hasHistory);
+  if (text.includes('UNPAID_OUTPUT')) return new PortalException(PortalError.unpaidOutput);
+  if (text.includes('LAST_ADMIN')) return new PortalException(PortalError.lastAdmin);
   // Module 3 (catalog functions sa_*).
   if (text.includes('NAME_TAKEN')) return new PortalException(PortalError.catalogNameTaken);
   if (text.includes('NAME_INVALID')) return new PortalException(PortalError.catalogNameInvalid);
@@ -67,7 +68,6 @@ function check({ data, error }) {
 }
 
 const functionErrors = {
-  HAS_HISTORY: PortalError.hasHistory,
   ALREADY_REGISTERED: PortalError.alreadyRegistered,
   DUPLICATE: PortalError.duplicate,
   NAME_TAKEN: PortalError.nameTaken,
@@ -266,9 +266,8 @@ export function createSupabaseRepository(db) {
     setActive: (id, active) =>
       run(async () => check(await db.from('profiles').update({ is_active: active }).eq('id', id))),
 
-    deleteAccount: async (id) => {
-      await admin({ action: 'delete_account', profile_id: id });
-    },
+    // The database checks (nothing unpaid, not the only Admin) and wipes in one step.
+    deleteAccount: (id) => run(async () => check(await db.rpc('sa_delete_account', { p_id: id }))),
 
     // ------------------------------------------- Module 3: catalog and prices
     // Every change goes through a database function that checks the rules

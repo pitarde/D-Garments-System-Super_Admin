@@ -12,7 +12,8 @@ export const PortalError = {
   notSuperAdmin: 'notSuperAdmin',
   alreadyRegistered: 'alreadyRegistered',
   duplicate: 'duplicate',
-  hasHistory: 'hasHistory',
+  unpaidOutput: 'unpaidOutput',
+  lastAdmin: 'lastAdmin',
   serverFunction: 'serverFunction',
   resetLinkInvalid: 'resetLinkInvalid',
   // Sign-in protection (Ken, 2026-12-24)
@@ -233,4 +234,21 @@ export function catalogCounts(operations) {
     pending: on.filter((o) => o.rate == null).length,
     planned: on.filter((o) => o.next).length,
   };
+}
+
+/** The database calls everybody who was deleted this (sa_delete_account). */
+const DELETED = 'Deleted person';
+
+/** The same data with that name in the language of the portal. */
+export function nameDeleted(value, t) {
+  const word = t('deletedPerson');
+  if (word === DELETED) return value;
+  const walk = (v) => {
+    if (v === DELETED) return word;
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && Object.getPrototypeOf(v) === Object.prototype)
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    return v;
+  };
+  return walk(value);
 }

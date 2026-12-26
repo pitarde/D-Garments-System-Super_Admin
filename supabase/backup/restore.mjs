@@ -22,7 +22,8 @@ export function restoreSql(backup) {
     while (json.includes(`$${tag}$`)) tag += 'b';
     return `$${tag}$${json}$${tag}$`;
   };
-  const people = backup.tables.profiles.map((p) => ({ id: p.id, email: p.email }));
+  // Deleted people have no sign-in any more.
+  const people = backup.tables.profiles.filter((p) => !p.deleted_at).map((p) => ({ id: p.id, email: p.email }));
   return `-- Backup of ${backup.made_at}. Only for an EMPTY project with all migrations.
 begin;
 do $$ begin
@@ -41,6 +42,7 @@ insert into auth.users (instance_id, id, aud, role, email, email_confirmed_at, c
 set local session_replication_role = replica;
 truncate ${TABLES.map((t) => `public.${t}`).join(', ')};
 ${TABLES.map((t) => `insert into public.${t} overriding system value select * from jsonb_populate_recordset(null::public.${t}, ${text(backup.tables[t])}::jsonb);`).join('\n')}
+update public.profiles set auth_id = id where deleted_at is null and auth_id is null; -- backups from before 2026-12-26
 select setval(pg_get_serial_sequence('public.audit_logs', 'id'), greatest(1, (select coalesce(max(id), 0) from public.audit_logs)));
 commit;
 `;

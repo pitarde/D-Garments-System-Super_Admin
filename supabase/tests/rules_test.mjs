@@ -964,5 +964,155 @@ ok('Apps cannot start an archive themselves', !!r.error);
   ok('Copies are kept 30 days, also after paying', (await one(`select count(*)::int n from public.unpaid_copies where employee_id = $1`, [ID.vina])).n === 2);
 }
 
+// ---------- No request without any output (Ken, 2026-12-26) ----------
+{
+  const one = async (sql, p = []) => (await db.query(sql, p)).rows[0];
+  const all = (await one(`select id from public.job_roles where name = 'All Around'`)).id;
+  ID.rosa = '00000000-0000-0000-0000-0000000000d2';
+  await db.exec(`insert into auth.users values ('${ID.rosa}', 'rosa@gmail.com');
+    insert into public.profiles (id, username, full_name, role, worker_type, job_role_id, email) values ('${ID.rosa}', 'Rosa', 'Rosa', 'employee', 'inside', '${all}', 'rosa@gmail.com')`);
+  let day = 0;
+  const nextDay = async () => { day += 1; await db.exec(`update public.test_clock set at = '${new Date(clockMs + day * 24 * 3600 * 1000).toISOString()}'`); };
+  const style = val(await as('ken', `select public.sa_save_style(null, 'Test Blouse') id`), 'id');
+  const noPrice = val(await as('ken', `select public.sa_save_operation(null, $1, 'Cuff', '{}') id`, [style]), 'id');
+  const mine = async () => (await db.query(`select id, status, request_id, zero_reason from public.work_days where employee_id = $1 order by work_date`, [ID.rosa])).rows;
+  const request = () => as('rosa', `select public.request_payment() id`);
+
+  await nextDay();
+  const empty = val(await as('rosa', `select public.time_in() id`), 'id');
+  await as('rosa', `select public.time_out($1, 'Accidentally clicked time in')`, [empty]);
+  r = await request();
+  ok('Only a day without output: no request', r.error?.includes('NOTHING_TO_REQUEST'), r.error);
+  ok('...nothing was sent, the day still waits', (await mine())[0].status === 'recorded' && (await one(`select count(*)::int n from public.payment_requests where employee_id = $1`, [ID.rosa])).n === 0);
+
+  await nextDay();
+  const work = val(await as('rosa', `select public.time_in() id`), 'id');
+  await as('rosa', `select public.save_line($1, $2, $3, 120)`, [uuid(960), work, noPrice]);
+  ok('...also not while today is still recording', (await request()).error?.includes('NOTHING_TO_REQUEST'));
+  await as('rosa', `select public.time_out($1)`, [work]);
+  r = await request();
+  const id = val(r, 'id');
+  ok('Yesterday 0, today output (no price yet): the request is sent', !r.error && !!id, r.error);
+  const days = await mine();
+  ok('...with both days in it', days.length === 2 && days.every((d) => d.status === 'awaiting' && d.request_id === id));
+  const seen = JSON.stringify(val(await as('dina', `select public.admin_snapshot() s`), 's'));
+  ok('...Dina sees the day without output and its reason', seen.includes(empty) && seen.includes('Accidentally clicked time in'));
+
+  await as('ken', `select public.sa_set_price($1, 2.5, $2)`, [noPrice, (await one(`select public.manila_today()::text d`)).d]);
+  r = await as('dina', `select public.admin_mark_paid($1, 'cash') t`, [id]);
+  ok('...and pays only the output', Number(val(r, 't')) === 300 && (await mine()).every((d) => d.status === 'paid'), r.error);
+
+  await nextDay();
+  const deleted = val(await as('rosa', `select public.time_in() id`), 'id');
+  await as('rosa', `select public.save_line($1, $2, $3, 5)`, [uuid(961), deleted, noPrice]);
+  await as('rosa', `select public.delete_line($1)`, [uuid(961)]);
+  await as('rosa', `select public.time_out($1, 'Typed by mistake')`, [deleted]);
+  ok('A deleted line is not output', (await request()).error?.includes('NOTHING_TO_REQUEST'));
+}
+
+// ---------- Delete an account (Ken, 2026-12-26) ----------
+{
+  const one = async (sql, p = []) => (await db.query(sql, p)).rows[0];
+  const all = (await one(`select id from public.job_roles where name = 'All Around'`)).id;
+  await db.exec(`create table if not exists auth.audit_log_entries (id serial, payload json)`);
+  const add = async (n, who, role = 'employee') => {
+    ID[who] = `00000000-0000-0000-0000-0000000000${n}`;
+    const worker = role === 'employee';
+    await db.query(`insert into auth.users values ($1, $2)`, [ID[who], `${who}@gmail.com`]);
+    await db.query(`insert into auth.audit_log_entries (payload) values (json_build_object('actor_id', $1::text, 'actor_username', $2::text))`, [ID[who], `${who}@gmail.com`]);
+    await db.query(`insert into public.profiles (id, username, full_name, role, worker_type, job_role_id, email, mobile_no, address, gcash_no)
+      values ($1, $2, $2, $3::public.user_role, $4, $5, $6, '0917 123 4567', $2::text || ' street', '0918 765 4321')`,
+      [ID[who], `${who} Unique`, role, worker ? 'inside' : null, worker ? all : null, `${who}@gmail.com`]);
+  };
+  const del = (who, target) => as(who, `select public.sa_delete_account($1)`, [ID[target]]);
+  /** Every table of the app and of the sign-in where this text is still found. */
+  const traces = async (text) => {
+    const found = [];
+    for (const { t } of (await db.query(`select format('%I.%I', schemaname, tablename) t from pg_tables where schemaname in ('public', 'auth')`)).rows)
+      if ((await one(`select count(*)::int n from ${t} x where strpos(lower(to_jsonb(x)::text), lower($1)) > 0`, [text])).n) found.push(t);
+    return found.join();
+  };
+  const work = async (who, daysAgo, pieces, line) => {
+    await db.exec(`update public.test_clock set at = '${new Date(clockMs - daysAgo * 86400000).toISOString()}'`);
+    const day = val(await as(who, `select public.time_in() id`), 'id');
+    if (pieces) await as(who, `select public.save_line($1, $2, $3, $4)`, [uuid(line), day, attach, pieces]);
+    await as(who, `select public.time_out($1, $2)`, [day, pieces ? null : 'Secret reason']);
+    return day;
+  };
+
+  await add('e1', 'dela'); await add('e2', 'nopay'); await add('e3', 'fresh'); await add('e4', 'boss', 'admin');
+  for (const who of ['dela', 'dina', null]) ok(`${who ?? 'Signed out'} cannot delete an account`, !!(await del(who, 'nopay')).error);
+  ok('The Super Admin cannot be deleted', (await del('ken', 'ken')).error?.includes('CANNOT_DELETE_SUPER_ADMIN'));
+
+  // Unpaid output: in every state before paid.
+  const day = await work('nopay', 0, 10, 970);
+  ok('Recorded, not requested: refused', (await del('ken', 'nopay')).error?.includes('UNPAID_OUTPUT'));
+  const rq = val(await as('nopay', `select public.request_payment() id`), 'id');
+  ok('Requested, not paid: refused', (await del('ken', 'nopay')).error?.includes('UNPAID_OUTPUT'));
+  ok('...and nothing was erased', (await one(`select full_name n from public.profiles where id = $1`, [ID.nopay])).n === 'nopay Unique' && (await one(`select count(*)::int n from public.output_lines where work_day_id = $1`, [day])).n === 1);
+  await as('boss', `select public.admin_mark_paid($1, 'cash')`, [rq]);
+
+  // Never used, and only days without output.
+  await add('e5', 'zero');
+  await work('zero', 0, 0);
+  for (const who of ['fresh', 'zero']) {
+    r = await del('ken', who);
+    ok(`${who}: no unpaid output, deleted`, !r.error, r.error);
+    ok('...no trace of the name, Gmail or id', (await traces(`${who} unique`) + await traces(`${who}@gmail.com`) + await traces(ID[who])) === '');
+  }
+  ok('...a person without paid work leaves no nameless row', (await one(`select count(*)::int n from public.profiles where deleted_at is not null`)).n === 0);
+
+  // Paid work: with a sign-up request, a note, a correction, a reason and a saved report.
+  await db.query(`insert into public.registration_requests (full_name, email, mobile_no, address, worker_type, job_role_id, status, profile_id)
+    values ('dela Unique', 'dela@gmail.com', '0917 123 4567', 'Secret street 5', 'inside', $1, 'approved', $2)`, [all, ID.dela]);
+  await work('dela', 2, 0);
+  const paidDay = await work('dela', 1, 40, 971);
+  await db.exec(`update public.test_clock set at = '${new Date(clockMs).toISOString()}'`);
+  const rd = val(await as('dela', `select public.request_payment() id`), 'id');
+  await as('boss', `select public.admin_save_line($1, $2, $3, $4, 30)`, [rd, paidDay, uuid(971), attach]);
+  const amount = Number(val(await as('boss', `select public.admin_mark_paid($1, 'gcash', 'Secret note') a`, [rd]), 'a'));
+  await as('ken', `update public.profiles set full_name = 'dela Older', username = 'dela Older' where id = $1`, [ID.dela]);
+  await as('ken', `update public.profiles set full_name = 'dela Unique', username = 'dela Unique' where id = $1`, [ID.dela]);
+  const range = await one(`select (public.manila_today() - 6)::text f, public.manila_today()::text t`);
+  const span = `('${range.f}', '${range.t}')`;
+  const report = async () => (await one(`select public.report_data${span} d`)).d;
+  await db.exec(`insert into public.report_archives (period_from, period_to, data) values ('2020-01-06', '2020-01-26', public.report_data${span})`);
+  const before = await report(), saved = async () => (await one(`select data d from public.report_archives where period_from = '2020-01-06'`)).d;
+  const savedBefore = await saved();
+  ok('(the saved report had the name)', JSON.stringify(savedBefore).includes('dela Unique') && amount > 0);
+  r = await del('ken', 'dela');
+  ok('Everything paid: deleted', !r.error, r.error);
+  for (const text of ['dela unique', 'dela older', 'dela@gmail.com', ID.dela, 'secret note', 'secret reason'])
+    ok(`...no trace of "${text === ID.dela ? 'the id' : text}"`, (await traces(text)) === '', await traces(text));
+  ok('...the sign-in is gone', !(await one(`select 1 from auth.users where id = $1`, [ID.dela])));
+  const after = await report();
+  const money = (d) => JSON.stringify([d.summary.pieces, d.summary.amount, d.summary.paid, d.summary.payments]);
+  ok('...pieces, amounts and payments of the reports are the same', money(before) === money(after), money(after));
+  ok('...also in the saved report', JSON.stringify(savedBefore.summary) === JSON.stringify((await saved()).summary) && (await saved()).lines.length === savedBefore.lines.length);
+  ok('...as "Deleted person"', after.payments.some((p) => p.employee === 'Deleted person' && Number(p.amount) === amount && p.note == null));
+  ok('...without a line in the list of days', !after.days.some((d) => d.employee === 'Deleted person'));
+  ok('...not in the accounts, not in the list of Dina', (await as('ken', `select id from public.profiles where deleted_at is not null`)).rows.length === 0
+    && !JSON.stringify(val(await as('boss', `select public.admin_snapshot() s`), 's')).includes('Deleted person'));
+  for (const q of [`analytics_snapshot${span}`, `work_pay_snapshot(null, null)`, `audit_feed(null, null)`]) { r = await as('ken', `select public.${q}`); ok(`...${q.split('(')[0]} still opens`, !r.error, r.error); }
+  ok('...the log says that an account was deleted, by whom, without a name', (await one(`select count(*)::int n from public.audit_logs where table_name = 'profiles' and action = 'delete' and actor_id = $1 and old_data = '{"role": "employee"}'`, [ID.ken])).n >= 1);
+  ok('...the log is locked again', !!(await db.query(`delete from public.audit_logs`).then(() => null, (e) => e)));
+  await db.query(`insert into auth.users values ('00000000-0000-0000-0000-0000000000e9', 'dela@gmail.com')`);
+  await db.query(`insert into public.profiles (id, username, full_name, role, worker_type, job_role_id, email) values ('00000000-0000-0000-0000-0000000000e9', 'dela Unique', 'dela Unique', 'employee', 'inside', $1, 'dela@gmail.com')`, [all]);
+  ok('...the person can come back as somebody new', true);
+
+  // An Admin: the payments of others stay.
+  const paid = (await one(`select count(*)::int n, sum(paid_amount) s from public.payment_requests where reviewer_id = $1`, [ID.boss]));
+  r = await del('ken', 'boss');
+  ok('An Admin is deleted', !r.error, r.error);
+  ok('...no trace', (await traces('boss unique') + await traces('boss@gmail.com') + await traces(ID.boss)) === '');
+  const kept = await one(`select count(*)::int n, sum(r.paid_amount) s from public.payment_requests r join public.profiles p on p.id = r.reviewer_id where p.deleted_at is not null and p.role = 'admin'`);
+  ok('...the payments they made stay', JSON.stringify(kept) === JSON.stringify(paid), JSON.stringify(kept));
+  ok('...the employee still sees them', JSON.stringify(val(await as('nopay', `select public.employee_snapshot() s`), 's')).includes(rq));
+  await db.query(`update public.profiles set is_active = false where role = 'admin' and id <> $1`, [ID.dina]);
+  await db.query(`update public.profiles set is_active = true where id = $1`, [ID.dina]);
+  ok('The only active Admin cannot be deleted', (await del('ken', 'dina')).error?.includes('LAST_ADMIN'));
+  ok('A real account still needs its sign-in', !!(await db.query(`delete from auth.users where id = $1`, [ID.dina]).then(() => null, (e) => e)));
+}
+
 console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
 process.exit(failures ? 1 : 0);

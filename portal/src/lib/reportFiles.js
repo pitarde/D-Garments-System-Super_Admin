@@ -5,11 +5,14 @@
  * free, MIT) load only when a file is made.
  */
 
+import { nameDeleted } from './models.js';
+
 const money = (n) => Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const whole = (n) => Number(n).toLocaleString('en-PH');
 
 /** [{ title, columns: [{ label, type: 'text'|'int'|'money', width }], rows }] */
-export function reportSections(t, f, r) {
+export function reportSections(t, f, report) {
+  const r = nameDeleted(report, t);
   const text = (label, width = 18) => ({ label, type: 'text', width });
   const int = (label) => ({ label, type: 'int', width: 11 });
   const php = (label) => ({ label: `${label} (PHP)`, type: 'money', width: 16 });

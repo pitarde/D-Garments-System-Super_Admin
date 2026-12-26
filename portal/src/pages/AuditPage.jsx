@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { errorText, useLanguage } from '../i18n/index.jsx';
 import { useClock, useLoad, useRepo } from '../lib/context.jsx';
-import { FieldLimits, peso } from '../lib/models.js';
+import { FieldLimits, nameDeleted, peso } from '../lib/models.js';
 import { manilaDate, periodRange } from '../lib/oversight.js';
 import { mapPortalError } from '../lib/repository.js';
 import { Dialog, NoticeBox, SearchBox, Skeleton, useDialogs, useMore } from '../components/ui.jsx';
@@ -41,7 +41,7 @@ export function AuditPage({ version }) {
   const data = useLoad(() => repo.auditFeed(from, to), `${version}|${from}|${to}`);
   const items = data.data?.items ?? [];
   const roleNames = Object.fromEntries((roles.data ?? []).map((r) => [r.id, r.name]));
-  const actorOf = (x) => x.actor ?? t('actorSystem');
+  const actorOf = (x) => (x.actor ? nameDeleted(x.actor, t) : t('actorSystem'));
   const people = [...new Set(items.map(actorOf))].sort((a, b) => a.localeCompare(b));
   const q = query.trim().toLowerCase();
   const shown = items.filter((x) => {
@@ -188,7 +188,7 @@ export function AuditPage({ version }) {
 }
 
 /** Someone who was deleted has no name in the log any more. */
-const subjectOf = (t, x) => x.subject || t('deletedPerson');
+const subjectOf = (t, x) => (x.subject ? nameDeleted(x.subject, t) : t('deletedPerson'));
 
 function KindChip({ kind }) {
   const { t } = useLanguage();

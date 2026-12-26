@@ -66,8 +66,10 @@ export function errorText(t, problem) {
       return t('errorAlreadyRegistered');
     case PortalError.duplicate:
       return t('errorDuplicate');
-    case PortalError.hasHistory:
+    case PortalError.unpaidOutput:
       return t('cannotDeleteBody');
+    case PortalError.lastAdmin:
+      return t('lastAdminBody');
     case PortalError.serverFunction:
       return t('errorServerFunction');
     case PortalError.resetLinkInvalid:

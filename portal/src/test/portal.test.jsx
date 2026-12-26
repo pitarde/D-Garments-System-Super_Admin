@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../App.jsx';
-import { PortalError, PortalException } from '../lib/models.js';
+import { PortalError, PortalException, nameDeleted } from '../lib/models.js';
 import { parseStartupLink } from '../lib/startupLink.js';
 import { NOW, called, createFakeRepo } from './fakeRepo.js';
 
@@ -271,43 +271,81 @@ test('A declined request can be deleted after confirming', async () => {
 
 // ------------------------------------------------------------------ accounts
 
-test('Accounts: 15-day flag and filters', async () => {
+test('Accounts: Employees and Admins have their own table; 15-day flag and filters', async () => {
   const { user } = await signedIn();
   await openTab(user, 'Accounts');
-  const table = await screen.findByRole('table');
+  const table = await screen.findByRole('table', { name: 'Employees' });
   const joel = within(table).getByText('Joel Lim').closest('tr');
   expect(within(joel).getByText('Logged out · 15+ days')).toBeInTheDocument();
   expect(within(joel).getByText('20 days ago')).toBeInTheDocument();
+  expect(within(table).getByRole('columnheader', { name: 'Work' })).toBeInTheDocument();
+  expect(within(table).queryByText('Dina')).toBeNull();
+  const admins = screen.getByRole('table', { name: 'Admins' });
+  expect(within(admins).getByText('Dina')).toBeInTheDocument();
+  expect(within(admins).queryByText('Maria Reyes')).toBeNull();
+  expect(within(admins).queryByRole('columnheader', { name: 'Work' })).toBeNull();
   // Everybody once, without the Super Admin.
   for (const name of ['All 3', 'In use 1', 'Unused 15+ days 1', 'Deactivated 1']) {
     expect(screen.getByRole('tab', { name })).toBeInTheDocument();
   }
-  expect(within(table).queryByText('Ken Pitarde')).toBeNull();
+  expect(screen.queryByRole('table', { name: 'Admins' }).textContent).not.toContain('Ken Pitarde');
 
   await user.click(screen.getByRole('tab', { name: /Unused/ }));
   expect(within(screen.getByRole('table')).getByText('Joel Lim')).toBeInTheDocument();
-  expect(within(screen.getByRole('table')).queryByText('Maria Reyes')).toBeNull();
+  expect(screen.getByText('No Admins here.')).toBeInTheDocument();
 
   await user.click(screen.getByRole('tab', { name: /All/ }));
-  await user.selectOptions(screen.getByLabelText('Who'), 'admin');
-  expect(within(screen.getByRole('table')).getByText('Dina')).toBeInTheDocument();
-  expect(within(screen.getByRole('table')).queryByText('Joel Lim')).toBeNull();
-  await user.click(screen.getByRole('tab', { name: /In use/ })); // no Admin in use
+  await user.selectOptions(screen.getByLabelText('Worker type'), 'inside'); // the Admins stay
+  expect(within(screen.getByRole('table', { name: 'Employees' })).queryByText('Joel Lim')).toBeNull();
+  expect(within(screen.getByRole('table', { name: 'Admins' })).getByText('Dina')).toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: /Unused/ }));
   await user.click(screen.getByRole('button', { name: 'Clear filters' }));
-  expect(within(screen.getByRole('table')).getByText('Maria Reyes')).toBeInTheDocument();
+  expect(within(screen.getByRole('table')).getByText('Joel Lim')).toBeInTheDocument();
 });
 
-test('Delete is refused for an account with history; Deactivate instead', async () => {
-  const { repo, user } = await signedIn();
+/** Opens the account and answers "Delete" twice; returns the text of the question. */
+async function deleteFrom(user, table, name) {
   await openTab(user, 'Accounts');
-  const maria = within(await screen.findByRole('table')).getByText('Maria Reyes').closest('tr');
-  await user.click(within(maria).getByRole('button', { name: 'Edit' }));
+  const row = within(await screen.findByRole('table', { name: table })).getByText(name).closest('tr');
+  await user.click(within(row).getByRole('button', { name: 'Edit' }));
   await user.click(screen.getByRole('button', { name: 'Delete account' }));
-  const confirm = await screen.findByRole('dialog', { name: 'Delete this account?' });
+  const confirm = await screen.findByRole('dialog', { name: `Delete ${name}?` });
+  const text = confirm.textContent;
   await user.click(within(confirm).getByRole('button', { name: 'Delete account' }));
+  return text;
+}
+
+test('Delete is refused while output is unpaid; Deactivate instead', async () => {
+  const { repo, user } = await signedIn();
+  await deleteFrom(user, 'Employees', 'Maria Reyes');
   const refused = await screen.findByRole('dialog', { name: "This account can't be deleted" });
+  expect(within(refused).getByText(/output that is not paid yet/)).toBeInTheDocument();
   await user.click(within(refused).getByRole('button', { name: 'Deactivate instead' }));
   await waitFor(() => expect(called(repo, 'setActive')).toEqual([['setActive', 'm', false]]));
+});
+
+test('Everything paid: the question says what is erased, then the account is deleted', async () => {
+  const { repo, user } = await signedIn({ deleteRefused: null });
+  expect(await deleteFrom(user, 'Employees', 'Maria Reyes')).toMatch(/cannot be undone.*already paid stay/);
+  await waitFor(() => expect(called(repo, 'delete')).toEqual([['delete', 'm']]));
+  expect(await screen.findByText('Account deleted.')).toBeInTheDocument();
+});
+
+test('The only active Admin cannot be deleted, and Deactivate is not offered', async () => {
+  const { user } = await signedIn({ deleteRefused: PortalError.lastAdmin });
+  await deleteFrom(user, 'Admins', 'Dina');
+  const refused = await screen.findByRole('dialog', { name: "This account can't be deleted" });
+  expect(within(refused).getByText(/only active Admin/)).toBeInTheDocument();
+  expect(within(refused).queryByRole('button', { name: 'Deactivate instead' })).toBeNull();
+});
+
+test('Reports in Filipino call a deleted person "Binurang tao"', () => {
+  const at = new Date(0);
+  const t = (key) => ({ deletedPerson: 'Binurang tao' })[key];
+  expect(nameDeleted({ at, list: [{ name: 'Deleted person', amount: 5 }] }, t)).toEqual({
+    at,
+    list: [{ name: 'Binurang tao', amount: 5 }],
+  });
 });
 
 test('Create an Admin: employee-only fields are hidden; no password is shown', async () => {
@@ -344,7 +382,7 @@ test('A waiting payment request locks the role and job role, nothing else', asyn
   const { repo, user } = await signedIn();
   repo.people.find((p) => p.fullName === 'Maria Reyes').requestWaiting = true;
   await openTab(user, 'Accounts');
-  const table = await screen.findByRole('table');
+  const table = await screen.findByRole('table', { name: 'Employees' });
   await user.click(within(within(table).getByText('Maria Reyes').closest('tr')).getByRole('button', { name: 'Edit' }));
   expect(screen.getByText(/payment request waiting/)).toBeInTheDocument();
   expect(screen.getByRole('radio', { name: 'Admin' })).toBeDisabled();
@@ -355,7 +393,7 @@ test('A waiting payment request locks the role and job role, nothing else', asyn
   await waitFor(() => expect(called(repo, 'update')).toHaveLength(1));
   expect(called(repo, 'update')[0][2]).toMatchObject({ role: 'employee', jobRoleId: 'r1' });
   // Someone without a waiting request is not locked.
-  await user.click(within(within(screen.getByRole('table')).getByText('Joel Lim').closest('tr')).getByRole('button', { name: 'Edit' }));
+  await user.click(within(within(screen.getByRole('table', { name: 'Employees' })).getByText('Joel Lim').closest('tr')).getByRole('button', { name: 'Edit' }));
   expect(screen.queryByText(/payment request waiting/)).toBeNull();
   expect(screen.getByLabelText('Job role')).toBeEnabled();
 });
@@ -367,7 +405,7 @@ test('A request sent while the window is open: the refusal is explained', async 
     },
   });
   await openTab(user, 'Accounts');
-  const table = await screen.findByRole('table');
+  const table = await screen.findByRole('table', { name: 'Employees' });
   await user.click(within(within(table).getByText('Maria Reyes').closest('tr')).getByRole('button', { name: 'Edit' }));
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(await screen.findByText(/payment request waiting/)).toBeInTheDocument();
@@ -377,7 +415,7 @@ test('Editing an Admin shows no payment method and keeps what was saved', async 
   const { repo, user } = await signedIn();
   Object.assign(repo.people.find((p) => p.fullName === 'Dina'), { paymentMethod: 'gcash', gcashNo: '0917 000 1111' });
   await openTab(user, 'Accounts');
-  const dina = within(await screen.findByRole('table')).getByText('Dina').closest('tr');
+  const dina = within(await screen.findByRole('table', { name: 'Admins' })).getByText('Dina').closest('tr');
   await user.click(within(dina).getByRole('button', { name: 'Edit' }));
   expect(screen.queryByRole('radio', { name: 'GCash' })).toBeNull();
   expect(screen.queryByLabelText('GCash number')).toBeNull();
@@ -410,7 +448,7 @@ test('Create an employee: a taken name goes back to step 1, where the name is', 
 test('An account has no generated password any more; a failed email says so', async () => {
   const { user } = await signedIn({ emailSent: false });
   await openTab(user, 'Accounts');
-  const maria = within(await screen.findByRole('table')).getByText('Maria Reyes').closest('tr');
+  const maria = within(await screen.findByRole('table', { name: 'Employees' })).getByText('Maria Reyes').closest('tr');
   await user.click(within(maria).getByRole('button', { name: 'Edit' }));
   expect(screen.getByRole('button', { name: 'Deactivate' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /password/i })).toBeNull();

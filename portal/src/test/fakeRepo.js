@@ -17,7 +17,7 @@ export function createFakeRepo(overrides = {}) {
     calls: [],
     approvedName: null,
     takenNames: new Set(['ken pitarde']),
-    deleteHasHistory: true,
+    deleteRefused: PortalError.unpaidOutput,
     emailSent: true,
     me: async () => repo.meAccount,
     meAccount: ken,
@@ -83,7 +83,7 @@ export function createFakeRepo(overrides = {}) {
     updateAccount: async (id, input) => repo.calls.push(['update', id, input]),
     setActive: async (id, active) => repo.calls.push(['setActive', id, active]),
     deleteAccount: async (id) => {
-      if (repo.deleteHasHistory) throw new PortalException(PortalError.hasHistory);
+      if (repo.deleteRefused) throw new PortalException(repo.deleteRefused);
       repo.calls.push(['delete', id]);
     },
     // ------------------------------------------------ Module 3 (catalog)

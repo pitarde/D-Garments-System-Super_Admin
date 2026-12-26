@@ -37,14 +37,13 @@ import {
 import { PageHead } from './Shell.jsx';
 import { Icon } from '../components/icons.jsx';
 
-/** Who an account belongs to, for the one "Everyone" filter. */
-const groupOf = (a) => (a.role === Role.admin ? Role.admin : a.workerType);
-
 /**
- * Accounts (redesigned 2026-12-24): one card. The tabs are the statuses with
- * their counts (each account is in one of them, like on the Overview), then
- * who and search. Ken's own account is not in the list: nothing can be
- * changed there, and his name is in the side bar.
+ * Accounts: the tabs are the statuses with their counts (each account is in
+ * one of them, like on the Overview) and search; both work for the two tables
+ * below: Admins and Employees (with Inside / Outside), side by side on a wide
+ * page, else Admins above Employees (Ken, 2026-12-26). Ken's
+ * own account is not in the list: nothing can be changed there, and his name
+ * is in the side bar.
  */
 export function AccountsPage({ version, onChanged }) {
   const { t } = useLanguage();
@@ -53,7 +52,7 @@ export function AccountsPage({ version, onChanged }) {
   const { open } = useDialogs();
   const data = useLoad(() => repo.accounts(), version);
   const [query, setQuery] = useState('');
-  const [group, setGroup] = useState(null);
+  const [place, setPlace] = useState(null);
   const [status, setStatus] = useState('all');
 
   const people = (data.data ?? []).filter((a) => a.role !== Role.superAdmin);
@@ -62,10 +61,10 @@ export function AccountsPage({ version, onChanged }) {
   const shown = people.filter(
     (a) =>
       (status === 'all' || statusOf(a) === status) &&
-      (!group || groupOf(a) === group) &&
       (!q || a.fullName.toLowerCase().includes(q) || a.email.includes(q)),
   );
-  const more = useMore(shown, `${q}|${group}|${status}`);
+  const admins = shown.filter((a) => a.role === Role.admin);
+  const employees = shown.filter((a) => a.role !== Role.admin && (!place || a.workerType === place));
   const tabs = [
     ['all', t('all')],
     ['active', t('ovInUse')],
@@ -74,14 +73,9 @@ export function AccountsPage({ version, onChanged }) {
   ];
 
   const work = (a) =>
-    a.role === Role.admin
-      ? t('roleAdmin')
-      : [
-          a.workerType && t(a.workerType === WorkerType.inside ? 'workerInside' : 'workerOutside'),
-          a.jobRoleName,
-        ]
-          .filter(Boolean)
-          .join(' · ') || '—';
+    [a.workerType && t(a.workerType === WorkerType.inside ? 'workerInside' : 'workerOutside'), a.jobRoleName]
+      .filter(Boolean)
+      .join(' · ') || '—';
   const lastUsed = (a) => {
     if (!a.lastSeenAt) return t('neverSignedIn');
     const days = daysSince(a.lastSeenAt, now);
@@ -139,124 +133,155 @@ export function AccountsPage({ version, onChanged }) {
               </button>
             ))}
           </div>
-          <div className="list-tools">
-            <select
-              className="input select"
-              aria-label={t('filterGroup')}
-              value={group ?? ''}
-              onChange={(e) => setGroup(e.target.value || null)}
-            >
-              <option value="">{t('everyone')}</option>
-              <option value={WorkerType.inside}>{t('workerInside')}</option>
-              <option value={WorkerType.outside}>{t('workerOutside')}</option>
-              <option value={Role.admin}>{t('roleAdmin')}</option>
-            </select>
-            <SearchBox
-              label={t('search')}
-              value={query}
-              onChange={setQuery}
-              maxLength={FieldLimits.search}
-              placeholder={t('searchAccountsHint')}
-            />
-          </div>
+          <SearchBox
+            label={t('search')}
+            value={query}
+            onChange={setQuery}
+            maxLength={FieldLimits.search}
+            placeholder={t('searchAccountsHint')}
+          />
         </div>
 
         {status === 'flagged' && <p className="list-note">{t('flagNote')}</p>}
-
-        {data.error ? (
+        {data.error && (
           <div>
             <NoticeBox kind="error">{errorText(t, mapPortalError(data.error).error)}</NoticeBox>
             <button type="button" className="btn btn-text" onClick={data.reload}>
               {t('retry')}
             </button>
           </div>
-        ) : !data.data ? (
-          <div className="skeleton-rows" role="progressbar" aria-label={t('accountsTitle')}>
-            {[1, 2, 3, 4].map((x) => (
-              <Skeleton key={x} height={48} />
-            ))}
-          </div>
-        ) : shown.length === 0 ? (
-          <div className="empty">
-            <span className="chip">
-              <Icon name={q || group ? 'search' : 'groups_outlined'} size={24} />
-            </span>
-            <p>{q || group ? t('noMatches') : t('noAccountsHere')}</p>
-            {(q || group) && (
-              <button
-                type="button"
-                className="btn btn-outline"
-                onClick={() => {
-                  setQuery('');
-                  setGroup(null);
-                }}
-              >
-                {t('clearFilters')}
-              </button>
-            )}
-          </div>
-        ) : (
-          <>
-            <div className={`list-host${more.scroll}`}>
-              <table className="table list-table people-table">
-                <thead>
-                  <tr>
-                    <th>{t('colPerson')}</th>
-                    <th>{t('colWork')}</th>
-                    <th>{t('colLastActive')}</th>
-                    <th>
-                      <span className="visually-hidden">{t('edit')}</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {more.items.map((a) => (
-                    <tr key={a.id}>
-                      <td>
-                        <Person name={a.fullName} email={a.email} />
-                      </td>
-                      <td>{work(a)}</td>
-                      <td>
-                        <span className="last-used">
-                          <span>{lastUsed(a)}</span>
-                          {badge(a)}
-                        </span>
-                      </td>
-                      <td className="cell-end">
-                        <button type="button" className="btn btn-soft" onClick={() => openForm(a)}>
-                          {t('edit')}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <div className="list-cards">
-                {more.items.map((a) => (
-                  <button type="button" className="person-card" key={a.id} onClick={() => openForm(a)}>
-                    <Person name={a.fullName} email={a.email} />
-                    <span className="person-card-foot">
-                      <span>{work(a)}</span>
-                      <span>{lastUsed(a)}</span>
-                    </span>
-                    {badge(a)}
-                    <Icon name="chevron_right" size={20} className="ov-go" />
-                  </button>
-                ))}
-              </div>
-            </div>
-            {more.button}
-          </>
         )}
       </section>
+      {!data.error && (
+        <div className="accounts-pair">
+          <PeopleTable
+            title={t('adminsHeading')}
+            rows={data.data && admins}
+            resetKey={`${q}|${status}`}
+            empty={t(q ? 'noMatches' : 'noAdminsHere')}
+            {...{ lastUsed, badge, openForm }}
+          />
+          <PeopleTable
+            title={t('employeesHeading')}
+            rows={data.data && employees}
+            resetKey={`${q}|${place}|${status}`}
+            filter={
+              <select
+                className="input select"
+                aria-label={t('colWorkerType')}
+                value={place ?? ''}
+                onChange={(e) => setPlace(e.target.value || null)}
+              >
+                <option value="">{t('everyone')}</option>
+                <option value={WorkerType.inside}>{t('workerInside')}</option>
+                <option value={WorkerType.outside}>{t('workerOutside')}</option>
+              </select>
+            }
+            empty={t(q || place ? 'noMatches' : 'noEmployeesHere')}
+            onClear={
+              q || place
+                ? () => {
+                    setQuery('');
+                    setPlace(null);
+                  }
+                : null
+            }
+            {...{ work, lastUsed, badge, openForm }}
+          />
+        </div>
+      )}
     </div>
+  );
+}
+
+/** One table of accounts in its own card; without `work` there is no such column. */
+function PeopleTable({ title, rows, resetKey, filter, empty, onClear, work, lastUsed, badge, openForm }) {
+  const { t } = useLanguage();
+  const more = useMore(rows ?? [], resetKey);
+  return (
+    <section className="ov-card list-section" aria-label={title}>
+      <div className="ov-head">
+        <h2>
+          {title} {rows && <span className="seg-count">{rows.length}</span>}
+        </h2>
+        {filter}
+      </div>
+      {!rows ? (
+        <div className="skeleton-rows" role="progressbar" aria-label={title}>
+          {[1, 2, 3].map((x) => (
+            <Skeleton key={x} height={48} />
+          ))}
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="empty empty-small">
+          <p>{empty}</p>
+          {onClear && (
+            <button type="button" className="btn btn-outline" onClick={onClear}>
+              {t('clearFilters')}
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className={`list-host${more.scroll}`}>
+            <table className={`table list-table people-table accounts-table${work ? '' : ' no-work'}`} aria-label={title}>
+              <thead>
+                <tr>
+                  <th>{t('colPerson')}</th>
+                  {work && <th>{t('colWork')}</th>}
+                  <th>{t('colLastActive')}</th>
+                  <th>
+                    <span className="visually-hidden">{t('edit')}</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {more.items.map((a) => (
+                  <tr key={a.id}>
+                    <td>
+                      <Person name={a.fullName} email={a.email} />
+                    </td>
+                    {work && <td>{work(a)}</td>}
+                    <td>
+                      <span className="last-used">
+                        <span>{lastUsed(a)}</span>
+                        {badge(a)}
+                      </span>
+                    </td>
+                    <td className="cell-end">
+                      <button type="button" className="btn btn-soft" onClick={() => openForm(a)}>
+                        {t('edit')}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="list-cards">
+              {more.items.map((a) => (
+                <button type="button" className="person-card" key={a.id} onClick={() => openForm(a)}>
+                  <Person name={a.fullName} email={a.email} />
+                  <span className="person-card-foot">
+                    {work && <span>{work(a)}</span>}
+                    <span>{lastUsed(a)}</span>
+                  </span>
+                  {badge(a)}
+                  <Icon name="chevron_right" size={20} className="ov-go" />
+                </button>
+              ))}
+            </div>
+          </div>
+          {more.button}
+        </>
+      )}
+    </section>
   );
 }
 
 /**
  * Create (existing = null) in two short steps, or edit on one page. Worker
  * type, job role and payment only for employees. Editing also shows Access:
- * deactivate / reactivate and delete (only without history).
+ * deactivate / reactivate and delete (only when nothing is unpaid).
  */
 function AccountForm({ existing, onClose }) {
   const { t } = useLanguage();
@@ -336,9 +361,9 @@ function AccountForm({ existing, onClose }) {
       await action();
     } catch (e) {
       const err = mapPortalError(e).error;
-      if (err === PortalError.hasHistory) {
+      if (err === PortalError.unpaidOutput || err === PortalError.lastAdmin) {
         setBusy(false);
-        await cannotDelete();
+        await cannotDelete(err);
         return;
       }
       if (err === PortalError.nameTaken) {
@@ -384,8 +409,8 @@ function AccountForm({ existing, onClose }) {
 
   const remove = async () => {
     const ok = await confirm({
-      title: t('deleteConfirmTitle'),
-      body: t('deleteConfirmBody'),
+      title: t('deleteConfirmTitle', { name: existing.fullName }),
+      body: t(existing.role === Role.admin ? 'deleteConfirmAdminBody' : 'deleteConfirmBody'),
       confirmLabel: t('deleteAccount'),
     });
     if (!ok) return;
@@ -396,7 +421,9 @@ function AccountForm({ existing, onClose }) {
     });
   };
 
-  const cannotDelete = async () => {
+  const cannotDelete = async (reason) => {
+    // Deactivating sends the unpaid work to Dina; it is no help for the only Admin.
+    const offerDeactivate = reason === PortalError.unpaidOutput && existing.isActive;
     const deactivate = await open((close) => (
       <Dialog
         title={t('cannotDeleteTitle')}
@@ -406,7 +433,7 @@ function AccountForm({ existing, onClose }) {
             <button type="button" className="btn btn-outline" onClick={() => close(false)}>
               {t('close')}
             </button>
-            {existing.isActive && (
+            {offerDeactivate && (
               <button type="button" className="btn btn-primary" onClick={() => close(true)}>
                 {t('deactivateInstead')}
               </button>
@@ -414,7 +441,15 @@ function AccountForm({ existing, onClose }) {
           </>
         }
       >
-        <NoticeBox kind="pending">{t('cannotDeleteBody')}</NoticeBox>
+        <NoticeBox kind="pending">
+          {t(
+            reason === PortalError.lastAdmin
+              ? 'lastAdminBody'
+              : offerDeactivate
+                ? 'cannotDeleteBody'
+                : 'cannotDeletePaidBody',
+          )}
+        </NoticeBox>
       </Dialog>
     ));
     if (deactivate) {

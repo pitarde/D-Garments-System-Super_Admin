@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { errorText, useLanguage } from '../i18n/index.jsx';
 import { useClock, useLoad, useRepo } from '../lib/context.jsx';
-import { FieldLimits, peso } from '../lib/models.js';
+import { FieldLimits, nameDeleted, peso } from '../lib/models.js';
 import { manilaDate, periodRange, stillOpen, waitingLong } from '../lib/oversight.js';
 import { mapPortalError } from '../lib/repository.js';
 import {
@@ -48,7 +48,7 @@ export function WorkPayPage({ version, flag: startFlag = null }) {
   const [employeeId, setEmployeeId] = useState(null);
   const [from, to] = period.period === 'custom' ? [period.from, period.to] : periodRange(period.period, today);
   const data = useLoad(() => repo.workPay(from, to), `${version}|${from}|${to}`);
-  const wp = data.data;
+  const wp = nameDeleted(data.data, t);
   const q = query.trim().toLowerCase();
 
   const inRange = (d) => d.workDate >= from && d.workDate <= to;
